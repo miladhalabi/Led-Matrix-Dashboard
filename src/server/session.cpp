@@ -63,33 +63,39 @@ void ServerSession::run(const protocol::Command &command)
   if (!welcomed_)
     return;
 
+  bool done = false;
+  String text;
   switch (command.type)
   {
   case CommandType::Set:
-    change(command.change);
+    done = change(command.change, text);
     break;
   case CommandType::Message:
-    showMessage(command.text);
+    done = showMessage(command.text, text);
     break;
   case CommandType::Do:
-    doAction(command.action);
+    done = doAction(command.action, text);
     break;
   case CommandType::Look:
     if (!watched_)
       sentScreen_ = 0; // start with a picture, even if nothing moves
     watched_ = true;
     lastLook_ = millis();
-    break;
+    return;
   case CommandType::Update:
     link_.sendText(protocol::updateFailed("unsupported")); // step 7 of the plan
-    break;
+    return;
   default:
+    text = "This clock does not know this command. It may need an update";
     break;
   }
+  if (command.number)
+    link_.sendText(protocol::answer(command.number, done, text));
 }
 
-void ServerSession::change(const SettingsChange &change)
+bool ServerSession::change(const SettingsChange &change, String &text)
 {
+  bool done = true;
   const Settings before = settings::get();
 
   if (change.has(SettingsChange::ALARM))
@@ -128,43 +134,42 @@ void ServerSession::change(const SettingsChange &change)
   }
   if (change.has(SettingsChange::CITY))
   {
-    String text;
-    const bool found = setCityByName(change.city, text);
-    if (found)
+    done = setCityByName(change.city, text);
+    if (done)
       requestPrayerRefresh();
-    link_.sendText(protocol::answer("city", found, text));
   }
   reportSettings(true); // always, so the app also sees which values were corrected or refused
+  return done;
 }
 
-void ServerSession::showMessage(const String &text)
+bool ServerSession::showMessage(const String &message, String &text)
 {
-  const bool animation = text.startsWith("anim,");
+  const bool animation = message.startsWith("anim,");
   if (animation)
   {
     uint8_t *data = nullptr;
     uint8_t frames, width;
-    const bool good = parseSpriteData(text, data, frames, width);
+    const bool good = parseSpriteData(message, data, frames, width);
     delete[] data;
     if (!good)
     {
-      link_.sendText(protocol::answer("message", false, "This animation is damaged or too large"));
-      return;
+      text = "This animation is damaged or too large";
+      return false;
     }
   }
-  if (text.length() > protocol::MAX_MESSAGE_BYTES || (!animation && !hasArabic(text) && text.length() > MAX_LATIN_BYTES))
+  if (message.length() > protocol::MAX_MESSAGE_BYTES || (!animation && !hasArabic(message) && message.length() > MAX_LATIN_BYTES))
   {
-    link_.sendText(protocol::answer("message", false, "This text is too long"));
-    return;
+    text = "This text is too long";
+    return false;
   }
-  scrolling.set(text);
-  settings::setLastMessage(text);
+  scrolling.set(message);
+  settings::setLastMessage(message);
   requestPage("message");
-  link_.sendText(protocol::answer("message", true, ""));
   reportSettings(true);
+  return true;
 }
 
-void ServerSession::doAction(protocol::Action action)
+bool ServerSession::doAction(protocol::Action action, String &text)
 {
   switch (action)
   {
@@ -175,12 +180,15 @@ void ServerSession::doAction(protocol::Action action)
     ringSent = true;
     break;
   case protocol::Action::Prayer:
-    if (prayerTimesValid(prayerTimes().at, PRAYER_COUNT))
-      requestPage("prayer");
-    else
-      link_.sendText(protocol::answer("prayer", false, "The prayer times are not known yet"));
+    if (!prayerTimesValid(prayerTimes().at, PRAYER_COUNT))
+    {
+      text = "The prayer times are not known yet";
+      return false;
+    }
+    requestPage("prayer");
     break;
   }
+  return true;
 }
 
 void ServerSession::reportSettings(bool always)

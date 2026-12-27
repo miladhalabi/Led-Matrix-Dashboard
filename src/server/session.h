@@ -32,9 +32,10 @@ public:
 
 private:
   void run(const protocol::Command &command);
-  void change(const protocol::SettingsChange &change);
-  void showMessage(const String &text);
-  void doAction(protocol::Action action);
+  // These return false and a text for the user if it did not work.
+  bool change(const protocol::SettingsChange &change, String &text);
+  bool showMessage(const String &message, String &text);
+  bool doAction(protocol::Action action, String &text);
   void reportSettings(bool always);
   void reportStatus();
   void sendScreen();

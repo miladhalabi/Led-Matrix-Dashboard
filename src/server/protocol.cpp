@@ -114,6 +114,7 @@ namespace protocol
 
     const JsonObjectConst message = doc.as<JsonObjectConst>();
     const String type = message["type"] | "";
+    command.number = message["n"] | 0u;
     if (type == "welcome")
     {
       command.type = CommandType::Welcome;
@@ -221,11 +222,11 @@ namespace protocol
     return write(doc);
   }
 
-  String answer(const char *about, bool ok, const String &text)
+  String answer(uint32_t number, bool ok, const String &text)
   {
     DynamicJsonDocument doc(256 + text.length());
     doc["cmd"] = "answer";
-    doc["about"] = about;
+    doc["n"] = number;
     doc["ok"] = ok;
     doc["text"] = text;
     return write(doc);

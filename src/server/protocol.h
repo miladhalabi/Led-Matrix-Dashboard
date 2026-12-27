@@ -86,6 +86,7 @@ namespace protocol
   struct Command
   {
     CommandType type = CommandType::Unknown;
+    uint32_t number = 0; // the server wants an answer with this number, unless it is 0
     String code;
     SettingsChange change;
     String text;
@@ -116,7 +117,8 @@ namespace protocol
   String hello(const String &id, const String &secret, const String &version); // must be the first message
   String settingsReport(const Settings &settings, const String &message);
   String statusReport(const Status &status);
-  String answer(const char *about, bool ok, const String &text); // how a command went, in words for the user
+  /** How the command with this number went. `text` is for the user: what went wrong, or the city that was found. */
+  String answer(uint32_t number, bool ok, const String &text);
   String updateFailed(const char *reason);
 
   /** What the matrix shows: one byte per column from left to right, lowest bit = top row. */

@@ -1,6 +1,6 @@
 # Plan: control the clock from Big Matrix
 
-Written on 2026-12-27, from the code of both projects. **Step 1 is done**, the others are not started.
+Written on 2026-12-27, from the code of both projects. **Steps 1 and 2 are done**, the others are not started.
 
 ## Goal
 
@@ -43,7 +43,7 @@ The clock opens one WebSocket to `/ws/device`, the address the panels use. The f
 | Clock | `{"id","secret","version"}` | Who I am |
 | Clock | `{"cmd":"settings", ...}` | All my settings, after connecting and after each change |
 | Clock | `{"cmd":"status", ...}` | Version, alarm ringing, prayer times, memory, WiFi signal, time running. Every 10 seconds |
-| Clock | `{"cmd":"answer","about":"city","ok":false,"text":"..."}` | How a message, city or prayer command went, in words for the user |
+| Clock | `{"cmd":"answer","n":7,"ok":false,"text":"..."}` | How command number 7 went, in words for the user. Sent after the settings |
 | Clock | binary: type `3`, then 32 bytes | What I show now, one byte per column. Only while somebody watches |
 | Server | `{"type":"welcome","code":"K7F2QM"}` | You are known, start talking. With a code while nobody owns the clock: show it. Sent again without a code once it is added |
 | Server | `{"type":"refused"}` | I do not know you: register again |
@@ -52,6 +52,8 @@ The clock opens one WebSocket to `/ws/device`, the address the panels use. The f
 | Server | `{"type":"do","action":"stop"}` | `stop` the alarm or azan, `ring` to test the sound, show the next `prayer` |
 | Server | `{"type":"look"}` | Somebody is watching: send what you show for the next 5 seconds. Repeat while they watch |
 | Server | `{"type":"update", ...}` | A signed update is ready, as for panels |
+
+`set`, `message` and `do` carry a number, `"n":7`, when the server wants an answer.
 
 The clock says nothing after its first message until the welcome, because the server is not listening before that.
 
@@ -72,28 +74,37 @@ Each step ends in something that works, and can be committed on its own. Steps 1
 Unit tests cover every message, including damaged ones, and `make -C test/simulator check` tests the whole conversation
 against a small test server.
 
-### Step 2: server (Big Matrix)
+### Step 2: server (Big Matrix), done
 
-- `server/clock.ts`: connection, last settings, viewers, pairing code, update state.
-- `server/db.ts`: one new column on `panels` for the last settings of a clock.
-- `server/app.ts`: accept `kind: "clock"` in `/api/device/register`, open `Clock` or `Panel` by kind on `/ws/device` and
-  `/ws/view/:id`, and add `/api/clocks/:id` (read, change, message, action).
+- `server/clock.ts` is the server's side of one clock: connection, last settings, viewers, pairing code.
+- `server/db.ts` has one new column on `panels`, `clock`, with the last settings. Nothing is kept of a clock without an owner.
+- A change waits until the clock has carried it out, and returns what the clock made of it, or the clock's own words when
+  it did not work.
 
-Traps found in the code:
+| Address | Meaning |
+|---|---|
+| `GET /api/panels?clocks=1` | The list, with clocks |
+| `GET /api/clocks/:id` | Name, connected, settings, message, status |
+| `PATCH /api/clocks/:id` | `{"name":"...","settings":{...}}`, one or both |
+| `POST /api/clocks/:id/message` | `{"text":"..."}` |
+| `POST /api/clocks/:id/do` | `{"action":"stop"}`, `ring` or `prayer` |
+| `DELETE /api/clocks/:id` | Take it out of the account. It then shows a new code |
+| `/ws/view/:id` | Live: the same answer as `GET` after every change, and the 33 bytes of what the matrix shows |
 
-- **Wrong firmware.** Every panel that is not virtual is offered the ESP32-S3 update. A clock must never be.
-- **Older phone apps** open every panel the same way, and a clock could stop them from loading. `GET /api/panels` leaves
-  clocks out unless the app asks for them.
-- **Pairing codes** are made while a panel's picture is drawn. A clock has no such picture, so `Clock` makes its own.
-- **New clocks without an owner** are deleted after a day, unless they are connected. The clean-up must know open clocks.
-- **Apps** such as Weather and Life are added to every new panel. Skip that for clocks.
+Traps that were in the code, each with a test now:
 
-**Done when** the new tests pass, all existing Big Matrix tests still pass, and the simulator can be paired, changed and
-removed.
+- **Wrong firmware.** Every panel that is not virtual is offered the ESP32-S3 update. A clock is not.
+- **Older phone apps** open every panel the same way, and a clock could stop them from loading. So `GET /api/panels` leaves
+  clocks out unless it is asked for them, and the addresses for panels answer "not found" for a clock.
+- **Pairing codes** are made while a panel's picture is drawn. A clock has no such picture, so it gets its own.
+- **New clocks without an owner** are deleted after a day, unless they are connected.
+- **Apps** such as Weather and Life are added to every new panel, but not to a clock.
+
+`test/clock.test.ts` also runs the simulated clock of this project against the server, if it is built.
 
 ### Step 3: website (Big Matrix)
 
-- A clock page in `web/m3/`: live matrix, message box, alarm, azan and city, night mode, brightness, volume, status.
+- A clock page in `web/m3/` (list the panels with `?clocks=1`): live matrix, message box, alarm, azan and city, night mode, brightness, volume, status.
 - The live matrix draws red dots from the 32 bytes.
 - Store and Pictures explain that they are for color panels when a clock is chosen.
 

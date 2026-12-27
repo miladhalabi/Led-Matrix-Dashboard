@@ -524,6 +524,10 @@ void test_server_message_and_actions()
   TEST_ASSERT_EQUAL_STRING("\u0645\u0631\u062d\u0628\u0627 Hi", command.text.c_str());
   TEST_ASSERT_TRUE(parsed("{\"type\":\"message\",\"text\":\"\"}").type == CommandType::Message); // clears it
 
+  TEST_ASSERT_EQUAL_UINT32(0, command.number);
+  TEST_ASSERT_EQUAL_UINT32(12, parsed("{\"type\":\"message\",\"text\":\"a\",\"n\":12}").number);
+  TEST_ASSERT_EQUAL_UINT32(13, parsed("{\"type\":\"dance\",\"n\":13}").number); // so it can say that it does not know this
+  TEST_ASSERT_EQUAL_UINT32(0, parsed("{\"type\":\"look\",\"n\":-1}").number);
   command = parsed("{\"type\":\"do\",\"action\":\"stop\"}");
   TEST_ASSERT_TRUE(command.type == CommandType::Do && command.action == protocol::Action::Stop);
   command = parsed("{\"type\":\"do\",\"action\":\"ring\"}");
@@ -616,7 +620,7 @@ void test_messages_to_the_server()
   TEST_ASSERT_EQUAL_STRING(id.c_str(), doc["id"]);
   TEST_ASSERT_EQUAL_STRING(secret.c_str(), doc["secret"]);
   TEST_ASSERT_EQUAL_STRING("0.4-39-g034b3ac-dirty", doc["version"]);
-  TEST_ASSERT_EQUAL_STRING("{\"cmd\":\"answer\",\"about\":\"city\",\"ok\":false,\"text\":\"No\"}", protocol::answer("city", false, "No").c_str());
+  TEST_ASSERT_EQUAL_STRING("{\"cmd\":\"answer\",\"n\":7,\"ok\":false,\"text\":\"No\"}", protocol::answer(7, false, "No").c_str());
   TEST_ASSERT_EQUAL_STRING("{\"cmd\":\"update\",\"failed\":\"old\"}", protocol::updateFailed("old").c_str());
 
   uint8_t columns[32], out[33];

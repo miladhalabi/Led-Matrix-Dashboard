@@ -209,12 +209,15 @@ def settings(start, server):
     c.send({'type': 'set', 'settings': {'nightStart': '21:00'}})
     now = c.wait('settings')
     assert (now['nightStart'], now['nightEnd'], now['nightOn']) == ('21:00', '05:20', False), 'changing the hours must not turn night mode on'
-    c.send({'type': 'set', 'settings': {'city': 'Homs'}})
+    c.send({'type': 'set', 'n': 41, 'settings': {'city': 'Homs', 'volume': 3}})
+    assert c.wait('settings')['volume'] == 3, 'the report comes before the answer'
     answer = c.wait('answer')
-    assert answer['about'] == 'city' and not answer['ok'] and 'reach' in answer['text'], answer  # it is offline
-    c.send({'type': 'message', 'text': 'مرحبا "HI" \\'})
-    assert c.wait('answer')['ok']
+    assert answer['n'] == 41 and not answer['ok'] and 'reach' in answer['text'], answer  # it is offline
+    c.send({'type': 'message', 'n': 42, 'text': 'مرحبا "HI" \\'})
     last = c.wait('settings')
+    assert c.wait('answer') == {'cmd': 'answer', 'n': 42, 'ok': True, 'text': ''}
+    c.send({'type': 'dance', 'n': 43})
+    assert not c.wait('answer', lambda m: m['n'] == 43)['ok']
     clock.stop()
 
     start()  # the power was off
@@ -230,11 +233,11 @@ def messages(start, server):
     c.send({'type': 'welcome'})
     c.wait('settings')
     for text, shown in (('HI', HI), ('anim,2,4,' + '3c42a5813c7eff7e', bytes([0x3c, 0x7e, 0xff, 0x7e]))):
-        c.send({'type': 'message', 'text': text})
-        assert c.wait('answer') == {'cmd': 'answer', 'about': 'message', 'ok': True, 'text': ''}
+        c.send({'type': 'message', 'n': 1, 'text': text})
+        assert c.wait('answer')['ok']
         pictures = watch(c, 4)
         assert shown in tape(pictures) or any(shown in p for p in pictures), f'"{text}" is not shown at once'
-    c.send({'type': 'message', 'text': 'السلام عليكم'})
+    c.send({'type': 'message', 'n': 2, 'text': 'السلام عليكم'})
     assert c.wait('answer')['ok']
     pictures = watch(c, 3)
     assert sum(any(p) for p in pictures) > 20, 'the Arabic text does not move'
@@ -242,10 +245,10 @@ def messages(start, server):
     assert HI in tape(watch(c, 4))
     c.forget()
     for text, why in (('a' * 512, 'long'), ('م' * 551, 'long'), ('anim,9,9,00', 'damaged'), ('anim,40,40,00', 'damaged')):
-        c.send({'type': 'message', 'text': text})
+        c.send({'type': 'message', 'n': 3, 'text': text})
         answer = c.wait('answer')
         assert not answer['ok'] and why in answer['text'], answer
-    c.send({'type': 'message', 'text': 'م' * 550})
+    c.send({'type': 'message', 'n': 4, 'text': 'م' * 550})
     assert c.wait('answer')['ok']
     c.send({'type': 'do', 'action': 'prayer'})
     assert any(any(p) for p in watch(c, 2))
