@@ -6,6 +6,7 @@
 int nat(int number);
 String longToString(long number);
 void convertTo24Hour(int hour12, int minute, const String &period, int &hour24, int &minute24);
+void convertTo12Hour(int hour24, int &hour12, bool &isPM);
 
 
 #endif

@@ -57,6 +57,23 @@ namespace
   unsigned long lastAlarmCheck = 0;
 }
 
+// True when the alarm should start now. The local menu asks too, so it can make way for the alarm.
+bool alarmDue()
+{
+  if (millis() - lastAlarmCheck < ALARM_CHECK_MS)
+    return false;
+  lastAlarmCheck = millis();
+
+  const DateTime now = rtcNow();
+  const Settings cfg = settings::get();
+  if (now.minute() != cfg.alarmMinute)
+  {
+    AlarmExit = false;
+    return false;
+  }
+  return now.hour() == cfg.alarmHour && cfg.alarmEnabled && !AlarmExit;
+}
+
 // Called from the display task on every pass. Never blocks.
 // While it returns true the display shows "ALARM" and the caller must leave the matrix alone.
 bool HandleAlarmTask()
@@ -72,23 +89,13 @@ bool HandleAlarmTask()
     return alarmShowing;
   }
 
-  if (millis() - lastAlarmCheck < ALARM_CHECK_MS)
-    return false;
-  lastAlarmCheck = millis();
-
-  DateTime now = rtcNow();
-  const Settings cfg = settings::get();
-  if (now.hour() == cfg.alarmHour && now.minute() == cfg.alarmMinute && cfg.alarmEnabled && AlarmExit == false)
+  if (alarmDue())
   {
     ringSent = true;
     myDisplay.print("ALARM");
     alarmShowing = true;
     alarmShownAt = millis();
     return true;
-  }
-  if (now.minute() != cfg.alarmMinute)
-  {
-    AlarmExit = false;
   }
   return false;
 }

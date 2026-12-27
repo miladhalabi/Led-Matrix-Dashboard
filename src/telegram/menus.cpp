@@ -2,7 +2,6 @@
 #include <time/time.h>
 #include <setters/setters.h>
 #include <formaters/formaters.h>
-#include <parsers/parsers.h>
 #include <converters/converters.h>
 #include <weather/weather.h>
 #include <settings/settings.h>
@@ -111,9 +110,8 @@ namespace
   // Copies the clock into the draft, as 12-hour hour / minute / PM.
   void loadDraft(int hour24, int minute)
   {
-    String t12 = formatTime12Hour(hour24, minute, draft.pm);
-    String ignored;
-    parseTime(t12, draft.hour, draft.minute, ignored);
+    convertTo12Hour(hour24, draft.hour, draft.pm);
+    draft.minute = minute;
   }
 
   void saveDraftAs24Hour(int &hour24, int &minute24)

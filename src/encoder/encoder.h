@@ -7,9 +7,6 @@
 
 extern ESP32Encoder encoder;
 
-extern int hours , minutes, day, month, year, amPm;
-
-
 void handleEncoder();
 void handleEncoderTask(void *parameter);
 

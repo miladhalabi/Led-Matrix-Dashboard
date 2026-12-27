@@ -11,6 +11,7 @@ String removeStartWord(const String &input , String wordToRemove);
 bool parseSpriteData(const String &input, uint8_t *&output, uint8_t &frames, uint8_t &width);
 bool parseTime(String time, int &hour, int &minute, String &isAmPm);
 bool parseDate(String date, int &year, int &month, int &day);
-void parseTime24(String time, int &hour, int &minute);
+// "04:35" or "04:35 (EEST)". Returns false and leaves hour and minute alone if it is not a time.
+bool parseTime24(String time, int &hour, int &minute);
 
 #endif

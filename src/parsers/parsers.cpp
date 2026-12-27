@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <ctype.h>
 #include <new>
 
 String removeStartWord(const String &input , String wordToRemove)
@@ -101,12 +102,23 @@ bool parseTime(String time, int &hour, int &minute, String &isAmPm)
   return true;
 }
 
-void parseTime24(String time, int &hour, int &minute)
- {
-  int firstColonIndex = time.indexOf(':');
-  int secondColonIndex = time.indexOf(':', firstColonIndex + 1);
-  hour = time.substring(0, firstColonIndex).toInt();
-  minute = time.substring(firstColonIndex + 1, secondColonIndex).toInt();
+bool parseTime24(String time, int &hour, int &minute)
+{
+  const int colon = time.indexOf(':');
+  if (colon < 1 || colon > 2 || !isdigit((unsigned char)time[0]) || !isdigit((unsigned char)time[colon - 1]))
+    return false;
+  if (!isdigit((unsigned char)time[colon + 1]) || !isdigit((unsigned char)time[colon + 2]))
+    return false;
+  if (time[colon + 3] != 0 && time[colon + 3] != ' ')
+    return false;
+
+  const int newHour = time.substring(0, colon).toInt();
+  const int newMinute = time.substring(colon + 1, colon + 3).toInt();
+  if (newHour > 23 || newMinute > 59)
+    return false;
+  hour = newHour;
+  minute = newMinute;
+  return true;
 }
 
 bool parseDate(String date, int &year, int &month, int &day)

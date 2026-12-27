@@ -1,14 +1,17 @@
 #include <Arduino.h>
 #include <unity.h>
+#include <encoder/knob.h>
+#include <prayerTime/azanSchedule.h>
 
 // Pure-logic modules under test (see src/).
 int nat(int number);
 String longToString(long number);
 void convertTo24Hour(int hour12, int minute, const String &period, int &hour24, int &minute24);
+void convertTo12Hour(int hour24, int &hour12, bool &isPM);
 String formatTime12Hour(int hour, int minute, bool &isPM);
 String removeStartWord(const String &input, String wordToRemove);
 bool parseTime(String time, int &hour, int &minute, String &isAmPm);
-void parseTime24(String time, int &hour, int &minute);
+bool parseTime24(String time, int &hour, int &minute);
 bool parseSpriteData(const String &input, uint8_t *&output, uint8_t &frames, uint8_t &width);
 String firstWord(const String &text);
 bool isSha256(const String &text);
@@ -48,6 +51,23 @@ void test_convertTo24Hour()
   to24(11, 59, "PM", 23, 59);
   to24(11, 59, "AM", 11, 59);
   to24(1, 0, "AM", 1, 0);
+}
+
+void test_convertTo12Hour_round_trips()
+{
+  int hour12 = 0;
+  bool pm = true;
+  convertTo12Hour(0, hour12, pm); // midnight
+  TEST_ASSERT_EQUAL(12, hour12);
+  TEST_ASSERT_FALSE(pm);
+  convertTo12Hour(12, hour12, pm); // noon
+  TEST_ASSERT_EQUAL(12, hour12);
+  TEST_ASSERT_TRUE(pm);
+  for (int hour = 0; hour < 24; hour++)
+  {
+    convertTo12Hour(hour, hour12, pm);
+    to24(hour12, 30, pm ? "PM" : "AM", hour, 30);
+  }
 }
 
 // ---------------------------------------------------------------- formaters
@@ -109,6 +129,17 @@ void test_parseTime24()
   TEST_ASSERT_EQUAL(59, m);
 }
 
+void test_parseTime24_rejects_what_is_not_a_time()
+{
+  int h = 7, m = 8;
+  TEST_ASSERT_TRUE(parseTime24("04:35 (EEST)", h, m));
+  TEST_ASSERT_EQUAL(4, h);
+  TEST_ASSERT_EQUAL(35, m);
+  for (const char *bad : {"", "null", ":", "12", "24:00", "12:60", "12:5", "12:345", "-1:30", "x1:30"})
+    TEST_ASSERT_FALSE_MESSAGE(parseTime24(bad, h, m), bad);
+  TEST_ASSERT_EQUAL(4, h); // left alone
+}
+
 void test_parseDate()
 {
   int y = 0, mo = 0, d = 0;
@@ -167,6 +198,67 @@ void test_parseSpriteData_rejects_bad_input()
   TEST_ASSERT_NULL(data);
 }
 
+// ---------------------------------------------------------------- azan
+static const String PRAYERS[5] = {"04:35", "13:00", "15:40", "18:05", "19:30"};
+static const uint32_t MIDNIGHT = 20000UL * 24 * 60; // some day, in minutes since 1970
+static uint32_t at(int hour, int minute) { return MIDNIGHT + hour * 60 + minute; }
+
+void test_azan_is_due_once_per_prayer()
+{
+  AzanSchedule schedule;
+  int count = 0;
+  for (uint32_t minute = at(0, 0); minute < at(24, 0); minute++)
+    for (int look = 0; look < 3; look++) // asked several times a minute
+      count += schedule.due(minute, PRAYERS, 5);
+  TEST_ASSERT_EQUAL(5, count);
+}
+
+void test_azan_is_not_missed_after_a_short_gap()
+{
+  AzanSchedule schedule;
+  TEST_ASSERT_FALSE(schedule.due(at(12, 58), PRAYERS, 5));
+  TEST_ASSERT_TRUE(schedule.due(at(13, 1), PRAYERS, 5));
+  TEST_ASSERT_FALSE(schedule.due(at(13, 1), PRAYERS, 5));
+}
+
+void test_azan_does_not_catch_up_when_the_clock_is_changed()
+{
+  AzanSchedule schedule;
+  TEST_ASSERT_FALSE(schedule.due(at(12, 0), PRAYERS, 5));
+  TEST_ASSERT_FALSE(schedule.due(at(14, 0), PRAYERS, 5));  // forward, over a prayer
+  TEST_ASSERT_FALSE(schedule.due(at(12, 59), PRAYERS, 5)); // back
+  TEST_ASSERT_TRUE(schedule.due(at(13, 0), PRAYERS, 5));
+}
+
+void test_azan_ignores_missing_times()
+{
+  const String missing[5] = {"", "null", "", "null", ""};
+  TEST_ASSERT_FALSE(prayerTimesValid(missing, 5));
+  TEST_ASSERT_TRUE(prayerTimesValid(PRAYERS, 5));
+  AzanSchedule schedule;
+  schedule.due(at(-1, 59), missing, 5);
+  TEST_ASSERT_FALSE(schedule.due(at(0, 0), missing, 5)); // used to count as midnight
+}
+
+// ---------------------------------------------------------------- knob
+void test_knob_keeps_a_value_that_is_not_turned()
+{
+  TEST_ASSERT_EQUAL(12, turnNumber(12, 0, 1, 12));
+  TEST_ASSERT_EQUAL(0, turnNumber(0, 0, 0, 59));
+  TEST_ASSERT_TRUE(turnSwitch(true, 0));
+  TEST_ASSERT_FALSE(turnSwitch(false, 0));
+}
+
+void test_knob_turns_and_stops_at_the_ends()
+{
+  TEST_ASSERT_EQUAL(7, turnNumber(5, 2, 0, 59));
+  TEST_ASSERT_EQUAL(0, turnNumber(2, -5, 0, 59));
+  TEST_ASSERT_EQUAL(59, turnNumber(58, 9, 0, 59));
+  TEST_ASSERT_TRUE(turnSwitch(false, 1));
+  TEST_ASSERT_TRUE(turnSwitch(false, -1));
+  TEST_ASSERT_FALSE(turnSwitch(false, 2));
+}
+
 // ---------------------------------------------------------------- text helpers
 void test_firstWord()
 {
@@ -200,15 +292,23 @@ int main(int, char **)
   RUN_TEST(test_nat_flips_zero_and_one);
   RUN_TEST(test_longToString);
   RUN_TEST(test_convertTo24Hour);
+  RUN_TEST(test_convertTo12Hour_round_trips);
   RUN_TEST(test_formatTime12Hour);
   RUN_TEST(test_removeStartWord);
   RUN_TEST(test_parseTime_accepts_12_hour_times);
   RUN_TEST(test_parseTime_rejects_bad_input);
   RUN_TEST(test_parseTime24);
+  RUN_TEST(test_parseTime24_rejects_what_is_not_a_time);
   RUN_TEST(test_parseDate);
   RUN_TEST(test_parseSpriteData_reads_frames_width_and_bytes);
   RUN_TEST(test_parseSpriteData_replaces_the_previous_animation);
   RUN_TEST(test_parseSpriteData_rejects_bad_input);
+  RUN_TEST(test_azan_is_due_once_per_prayer);
+  RUN_TEST(test_azan_is_not_missed_after_a_short_gap);
+  RUN_TEST(test_azan_does_not_catch_up_when_the_clock_is_changed);
+  RUN_TEST(test_azan_ignores_missing_times);
+  RUN_TEST(test_knob_keeps_a_value_that_is_not_turned);
+  RUN_TEST(test_knob_turns_and_stops_at_the_ends);
   RUN_TEST(test_firstWord);
   RUN_TEST(test_isSha256);
   RUN_TEST(test_toHex);

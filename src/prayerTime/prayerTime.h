@@ -6,7 +6,6 @@
 void isPrayTime(void *parameter);
 bool prayerTimeFetch(int year, int month, int day);
 
-extern bool AzanTime;
 extern String prayTimeArray[5];
 extern bool fetchingAPI;
 extern bool AzanNow;

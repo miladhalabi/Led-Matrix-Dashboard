@@ -16,6 +16,7 @@ extern SharedString dateNow;
 
 
 void handleTimeTask(void *parameter);
+bool alarmDue();        // true when the alarm should start now
 bool HandleAlarmTask(); // true while the alarm screen is showing
 void alarmRing(void *parameter);
 

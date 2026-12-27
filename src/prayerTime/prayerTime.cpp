@@ -4,17 +4,14 @@
 #include <ArduinoJson.h>
 #include <time/time.h>
 #include <flashUtils/flashUtils.h>
-#include <utils/utils.h>
-#include <parsers/parsers.h>
-#include <encoder/encoder.h>
 #include <weather/weather.h>
 #include <settings/settings.h>
+#include <rtcClock/rtcClock.h>
+#include "azanSchedule.h"
 
 const int prayTimeArrayLen = 5;
 String prayTimeArray[prayTimeArrayLen];
-bool AzanTime = false;
 bool AzanNow = false;
-bool fetchOnBoot = false;
 bool fetchingAPI = false;
 
 bool prayerTimeFetch(int year, int month, int day)
@@ -40,8 +37,8 @@ bool prayerTimeFetch(int year, int month, int day)
     Serial.print("Free Heap before parse: ");
     Serial.println(ESP.getFreeHeap());
 
-    // If the response is successful
-    if (httpResponseCode > 0)
+    // Error replies have a body too, so only a 200 may replace the saved times
+    if (httpResponseCode == HTTP_CODE_OK)
     {
       String payload = http.getString();
       Serial.println("Prayer Payload: " + payload);
@@ -50,23 +47,20 @@ bool prayerTimeFetch(int year, int month, int day)
       DeserializationError error = deserializeJson(doc, payload);
       
       if (!error) {
-        // Extract prayer times from the JSON response
-        String Fajr = (doc["data"]["timings"]["Fajr"]);
-        String Dhuhr = doc["data"]["timings"]["Dhuhr"];
-        String Asr = doc["data"]["timings"]["Asr"];
-        String Maghrib = doc["data"]["timings"]["Maghrib"];
-        String Isha = doc["data"]["timings"]["Isha"];
-        
-        // Store the fetched prayer times
-        prayTimeArray[0] = Fajr;
-        prayTimeArray[1] = Dhuhr;
-        prayTimeArray[2] = Asr;
-        prayTimeArray[3] = Maghrib;
-        prayTimeArray[4] = Isha;
-        storeStringArray("prayTimeArray", prayTimeArray, prayTimeArrayLen);
+        // Fajr, Dhuhr, Asr, Maghrib, Isha. A missing one reads as "null", which is not valid.
+        JsonVariant timings = doc["data"]["timings"];
+        const String times[prayTimeArrayLen] = {timings["Fajr"], timings["Dhuhr"], timings["Asr"], timings["Maghrib"], timings["Isha"]};
 
-        Serial.println("Prayer times fetched successfully.");
-        success = true;
+        if (prayerTimesValid(times, prayTimeArrayLen)) {
+          for (int i = 0; i < prayTimeArrayLen; i++)
+            prayTimeArray[i] = times[i];
+          storeStringArray("prayTimeArray", prayTimeArray, prayTimeArrayLen);
+
+          Serial.println("Prayer times fetched successfully.");
+          success = true;
+        } else {
+          Serial.println("Prayer reply has no valid times, keeping the saved ones.");
+        }
       } else {
         Serial.print("Prayer deserializeJson() failed: ");
         Serial.println(error.c_str());
@@ -90,91 +84,54 @@ bool prayerTimeFetch(int year, int month, int day)
   return success;
 }
 
-unsigned long lastRTCUpdate = 0; 
-const long rtcUpdateInterval = 1000; // Update RTC every 1000ms (1 second)
-DateTime now;  // Cached time from rtcNow()
-
-void updateCachedTime()
+namespace
 {
-  unsigned long currentMillis = millis();
-  
-  if (currentMillis - lastRTCUpdate >= rtcUpdateInterval)
-  {
-    lastRTCUpdate = currentMillis;
-    now = rtcNow();  // Only update 'now' once per second
-  }
+  const unsigned long FIRST_FETCH_RETRY_MS = 30000; // nothing fetched since boot
+  const unsigned long FETCH_RETRY_MS = 300000;
 }
 
-bool isTimeForAzan(int prayerHour, int prayerMinute)
-{
-  // Check if it's the exact time of the prayer
-  return (prayerHour == now.hour() && prayerMinute == now.minute() && now.second() == 0);
-}
-
+// Triggers the azan, and refreshes the prayer times and the weather once an hour.
 void isPrayTime(void *parameter)
 {
-  for(;;)
+  // The times saved last time, so the azan also works before (or without) an internet connection
+  loadStringArray("prayTimeArray", prayTimeArray, prayTimeArrayLen);
+
+  AzanSchedule schedule;
+  bool fetched = false;
+  uint32_t fetchedHour = 0;
+  bool tried = false;
+  unsigned long lastTry = 0;
+
+  for (;;)
   {
-    updateCachedTime();
+    const uint32_t minuteNow = rtcNow().unixtime() / 60;
 
-    if (WiFi.status() == WL_CONNECTED)
+    // Before the download below, which can take many seconds. Ask even when the azan is off, so that
+    // turning it on does not play one that has just passed.
+    if (schedule.due(minuteNow, prayTimeArray, prayTimeArrayLen) && settings::get().prayerEnabled)
+      AzanNow = true;
+
+    const uint32_t hourNow = minuteNow / 60;
+    const bool fetchDue = !fetched || hourNow != fetchedHour;
+    const bool mayTry = !tried || millis() - lastTry >= (fetched ? FETCH_RETRY_MS : FIRST_FETCH_RETRY_MS);
+    if (fetchDue && mayTry && WiFi.status() == WL_CONNECTED)
     {
-      bool isTopOfHour = (now.minute() == 0 && now.second() == 0);
-      if (fetchOnBoot == false || isTopOfHour)
+      const DateTime today = rtcNow();
+      const bool pSuccess = prayerTimeFetch(today.year(), today.month(), today.day());
+      const bool wSuccess = fetchWeather();
+      tried = true;
+      lastTry = millis();
+      if (pSuccess && wSuccess)
       {
-        loadStringArray("prayTimeArray", prayTimeArray, prayTimeArrayLen);
-        bool pSuccess = prayerTimeFetch(now.year(), now.month(), now.day());
-        bool wSuccess = fetchWeather();
-
-        if (pSuccess && wSuccess)
-        {
-          fetchOnBoot = true;
-          // Wait so we don't trigger multiple times in the same second
-          vTaskDelay(2000 / portTICK_PERIOD_MS);
-          updateCachedTime();
-        }
-        else
-        {
-          Serial.println("Internet fetch failed, retrying in 30 seconds...");
-          for (int i = 0; i < 30; i++) {
-            vTaskDelay(1000 / portTICK_PERIOD_MS);
-            esp_task_wdt_reset();
-          }
-          continue; // Try again immediately after wait
-        }
+        fetched = true;
+        fetchedHour = hourNow;
+      }
+      else
+      {
+        Serial.println("Internet fetch failed, will retry.");
       }
     }
 
-    if(settings::get().prayerEnabled)
-    {
-      // Parse prayer times
-      int fajrHour, fajrMinute, dhuhrHour, dhuhrMinute, asrHour, asrMinute, maghribHour, maghribMinute, ishaHour, ishaMinute;
-      
-      parseTime24(prayTimeArray[0], fajrHour, fajrMinute);
-      parseTime24(prayTimeArray[1], dhuhrHour, dhuhrMinute);
-      parseTime24(prayTimeArray[2], asrHour, asrMinute);
-      parseTime24(prayTimeArray[3], maghribHour, maghribMinute);
-      parseTime24(prayTimeArray[4], ishaHour, ishaMinute);
-
-      // Check for any prayer time
-      if (isTimeForAzan(fajrHour, fajrMinute) ||
-          isTimeForAzan(dhuhrHour, dhuhrMinute) ||
-          isTimeForAzan(asrHour, asrMinute) ||
-          isTimeForAzan(maghribHour, maghribMinute) ||
-          isTimeForAzan(ishaHour, ishaMinute))
-      {
-        AzanTime = true;
-        if(AzanTime)
-        {
-          Serial.println("++++++++++++++++++");
-          AzanNow = true;
-          vTaskDelay(1000 / portTICK_PERIOD_MS);
-        }
-        AzanTime = false;
-      }
-    }
-    
-    esp_task_wdt_reset(); 
-    vTaskDelay(100 / portTICK_PERIOD_MS);
+    vTaskDelay(500 / portTICK_PERIOD_MS);
   }
 }

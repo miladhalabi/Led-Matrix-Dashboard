@@ -25,3 +25,9 @@ void convertTo24Hour(int hour12, int minute, const String &period, int &hour24, 
     hour24 = 0;
   }
 }
+
+void convertTo12Hour(int hour24, int &hour12, bool &isPM)
+{
+  isPM = hour24 >= 12;
+  hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12;
+}

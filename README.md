@@ -133,6 +133,8 @@ The device features a complete on-device menu system for offline configuration.
 2.  **Navigate**: Rotate the knob to cycle through the options below.
 3.  **Select**: Long-press to enter a sub-menu or confirm a setting.
 
+Each value starts at its current setting. The menu closes by itself after a minute without input, or when the alarm goes off; anything not confirmed is dropped.
+
 **Available Local Menus:**
 *   `Time`: Set Hour, AM/PM, Minute, Day, Month, and Year.
 *   `Alarm`: Set Alarm Hour, AM/PM, and Minute.
