@@ -48,6 +48,20 @@ The city search (Open-Meteo geocoding) turns a name into coordinates, and those 
 
 The Aladhan API only answers over HTTPS. The other two are used over plain HTTP to save memory.
 
+## Simulated clock
+
+`test/simulator/` runs the clock on a PC: the real display, alarm, azan, settings and server code, with a stand-in for the hardware. It draws the matrix in the terminal. It needs `make`, `g++` and the libraries of the firmware build.
+
+```bash
+pio pkg install -e esp32dev        # once
+make -C test/simulator -j8
+.pio/simulator/clock --help
+```
+
+`--server http://127.0.0.1:3000` connects it to a Big Matrix server, and `--online` gets the real weather, prayer times and cities. Its settings stay in `.pio/simulator/state.txt`; delete that file for a new clock. It leaves out Telegram, the knob, WiFi setup and firmware updates, and it cannot show problems with memory, brightness or sound.
+
+`make -C test/simulator check` tests it against a small server that behaves as Big Matrix will. The messages are listed in [BIG_MATRIX_PLAN.md](BIG_MATRIX_PLAN.md).
+
 ## Arabic text
 
 The LED library only knows left-to-right text, so a message with Arabic in it takes its own path:

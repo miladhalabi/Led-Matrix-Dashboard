@@ -5,6 +5,8 @@
 #include <nightMode/nightMode.h>
 #include <arabic/arabicBanner.h>
 #include <arabic/arabicFont.h>
+#include <ArduinoJson.h>
+#include <server/protocol.h>
 
 // Pure-logic modules under test (see src/).
 int nat(int number);
@@ -464,6 +466,179 @@ void test_banner_direction()
     TEST_ASSERT_EQUAL(0, banner.at(banner.steps(32), x, 32)); // gone at the end
 }
 
+// ---------------------------------------------------------------- server messages
+static protocol::Command parsed(const String &text) { return protocol::parse(text.c_str(), text.length()); }
+
+void test_server_welcome_and_refused()
+{
+  using protocol::CommandType;
+  TEST_ASSERT_TRUE(parsed("{\"type\":\"refused\"}").type == CommandType::Refused);
+  TEST_ASSERT_TRUE(parsed("{\"type\":\"look\"}").type == CommandType::Look);
+
+  protocol::Command command = parsed("{\"type\":\"welcome\"}");
+  TEST_ASSERT_TRUE(command.type == CommandType::Welcome);
+  TEST_ASSERT_EQUAL_STRING("", command.code.c_str());
+  command = parsed("{\"type\":\"welcome\",\"code\":\"K7F2QM\"}");
+  TEST_ASSERT_TRUE(command.type == CommandType::Welcome);
+  TEST_ASSERT_EQUAL_STRING("K7F2QM", command.code.c_str());
+  for (const char *code : {"\"abc\"", "\"123456789\"", "\"K7F-2Q\"", "123456", "null"})
+    TEST_ASSERT_EQUAL_STRING("", parsed(String("{\"type\":\"welcome\",\"code\":") + code + "}").code.c_str());
+}
+
+void test_server_set()
+{
+  typedef protocol::SettingsChange Change;
+  const Change all = parsed("{\"type\":\"set\",\"settings\":{\"alarm\":\"07:30\",\"alarmOn\":true,\"azanOn\":false,\"volume\":12,"
+                            "\"music\":3,\"brightness\":8,\"clockSync\":true,\"nightOn\":true,\"nightStart\":\"22:15\",\"nightEnd\":\"05:00\","
+                            "\"nightBrightness\":0,\"method\":5,\"city\":\"Tripoli, Lebanon\"}}").change;
+  TEST_ASSERT_EQUAL_HEX16(0x1FFF, all.fields);
+  TEST_ASSERT_EQUAL(7 * 60 + 30, all.alarm);
+  TEST_ASSERT_TRUE(all.alarmOn);
+  TEST_ASSERT_FALSE(all.azanOn);
+  TEST_ASSERT_EQUAL(12, all.volume);
+  TEST_ASSERT_EQUAL(3, all.music);
+  TEST_ASSERT_EQUAL(8, all.brightness);
+  TEST_ASSERT_TRUE(all.clockSync);
+  TEST_ASSERT_TRUE(all.nightOn);
+  TEST_ASSERT_EQUAL(22 * 60 + 15, all.nightStart);
+  TEST_ASSERT_EQUAL(5 * 60, all.nightEnd);
+  TEST_ASSERT_EQUAL(0, all.nightBrightness);
+  TEST_ASSERT_EQUAL(5, all.method);
+  TEST_ASSERT_EQUAL_STRING("Tripoli, Lebanon", all.city.c_str());
+
+  const Change one = parsed("{\"type\":\"set\",\"settings\":{\"volume\":0}}").change;
+  TEST_ASSERT_EQUAL(Change::VOLUME, one.fields);
+  TEST_ASSERT_EQUAL(0, one.volume);
+
+  // A value of the wrong kind is left out; the good ones still count
+  const Change mixed = parsed("{\"type\":\"set\",\"settings\":{\"alarm\":\"25:00\",\"alarmOn\":1,\"volume\":\"9\",\"music\":99999999999,"
+                              "\"nightStart\":600,\"city\":7,\"other\":1,\"brightness\":2}}").change;
+  TEST_ASSERT_EQUAL(Change::BRIGHTNESS, mixed.fields);
+}
+
+void test_server_message_and_actions()
+{
+  using protocol::CommandType;
+  protocol::Command command = parsed("{\"type\":\"message\",\"text\":\" \u0645\u0631\u062d\u0628\u0627\\nHi\\u0001 \"}");
+  TEST_ASSERT_TRUE(command.type == CommandType::Message);
+  TEST_ASSERT_EQUAL_STRING("\u0645\u0631\u062d\u0628\u0627 Hi", command.text.c_str());
+  TEST_ASSERT_TRUE(parsed("{\"type\":\"message\",\"text\":\"\"}").type == CommandType::Message); // clears it
+
+  command = parsed("{\"type\":\"do\",\"action\":\"stop\"}");
+  TEST_ASSERT_TRUE(command.type == CommandType::Do && command.action == protocol::Action::Stop);
+  command = parsed("{\"type\":\"do\",\"action\":\"ring\"}");
+  TEST_ASSERT_TRUE(command.type == CommandType::Do && command.action == protocol::Action::Ring);
+  command = parsed("{\"type\":\"do\",\"action\":\"prayer\"}");
+  TEST_ASSERT_TRUE(command.type == CommandType::Do && command.action == protocol::Action::Prayer);
+}
+
+void test_server_update()
+{
+  const String hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  const protocol::Command command = parsed("{\"type\":\"update\",\"version\":\"0.5.1\",\"size\":1200000,\"sha256\":\"" + hash + "\",\"signature\":\"MEUC\"}");
+  TEST_ASSERT_TRUE(command.type == protocol::CommandType::Update);
+  TEST_ASSERT_EQUAL_STRING("0.5.1", command.update.version.c_str());
+  TEST_ASSERT_EQUAL_UINT32(1200000, command.update.size);
+  TEST_ASSERT_EQUAL_STRING(hash.c_str(), command.update.sha256.c_str());
+  TEST_ASSERT_EQUAL_STRING("MEUC", command.update.signature.c_str());
+  for (const char *bad : {"\"size\":0,\"signature\":\"MEUC\"", "\"size\":-5,\"signature\":\"MEUC\"", "\"size\":100"})
+    TEST_ASSERT_TRUE(parsed(String("{\"type\":\"update\",\"version\":\"0.5.1\",\"sha256\":\"") + hash + "\"," + bad + "}").type == protocol::CommandType::Unknown);
+}
+
+void test_server_damaged_messages_are_ignored()
+{
+  for (const char *text : {"", " ", "{", "[]", "null", "7", "\"look\"", "{\"type\":7}", "{\"type\":\"state\",\"mode\":\"run\"}", "{\"type\":\"set\"}",
+                           "{\"type\":\"set\",\"settings\":[1]}", "{\"type\":\"set\",\"settings\":{}}", "{\"type\":\"message\"}", "{\"type\":\"message\",\"text\":5}",
+                           "{\"type\":\"do\"}", "{\"type\":\"do\",\"action\":\"format\"}", "{\"type\":\"update\"}"})
+    TEST_ASSERT_TRUE_MESSAGE(parsed(text).type == protocol::CommandType::Unknown, text);
+
+  std::string deep = "{\"type\":";
+  deep += std::string(3000, '[');
+  TEST_ASSERT_TRUE(parsed(deep).type == protocol::CommandType::Unknown);
+  const std::string large = "{\"type\":\"message\",\"text\":\"" + std::string(protocol::MAX_INCOMING, 'a') + "\"}";
+  TEST_ASSERT_TRUE(parsed(large).type == protocol::CommandType::Unknown);
+
+  // Good messages with random damage. AddressSanitizer stops the test on any bad memory access.
+  const std::string good[] = {"{\"type\":\"set\",\"settings\":{\"alarm\":\"07:30\",\"volume\":12,\"city\":\"Homs\"}}",
+                              "{\"type\":\"message\",\"text\":\"\\u0645\\ud83d\\ude00 hi\"}", "{\"type\":\"welcome\",\"code\":\"K7F2QM\"}"};
+  srand(1);
+  for (int i = 0; i < 20000; i++)
+  {
+    std::string text = good[i % 3];
+    for (int changes = rand() % 4; changes >= 0; changes--)
+      text[rand() % text.size()] = (char)(rand() % 256);
+    text.resize(rand() % (text.size() + 1));
+    std::vector<char> exact(text.begin(), text.end()); // no zero at the end, like a network buffer
+    protocol::parse(exact.data(), exact.size());
+  }
+}
+
+void test_messages_to_the_server()
+{
+  DynamicJsonDocument doc(8192);
+  Settings settings;
+  settings.alarmHour = 6;
+  settings.alarmMinute = 5;
+  settings.nightEnabled = true;
+  std::string text = "He said \"hi\" \\ \u0645\u0631\u062d\u0628\u0627 ";
+  while (text.size() < protocol::MAX_MESSAGE_BYTES)
+    text += '"';
+  const String report = protocol::settingsReport(settings, text);
+  TEST_ASSERT_LESS_THAN(4096, report.length()); // the server ignores longer ones
+  TEST_ASSERT_FALSE(deserializeJson(doc, report));
+  TEST_ASSERT_EQUAL_STRING("settings", doc["cmd"]);
+  TEST_ASSERT_EQUAL_STRING("06:05", doc["alarm"]);
+  TEST_ASSERT_EQUAL_STRING("22:00", doc["nightStart"]);
+  TEST_ASSERT_TRUE(doc["nightOn"].as<bool>());
+  TEST_ASSERT_EQUAL_STRING("Damascus, Syria", doc["city"]);
+  TEST_ASSERT_EQUAL_STRING(text.c_str(), doc["message"]);
+
+  // What the clock reports can be sent back to it: both sides use the same names
+  doc.remove("cmd");
+  doc.remove("message");
+  String fields;
+  serializeJson(doc, fields);
+  TEST_ASSERT_EQUAL_HEX16(0x1FFF, parsed("{\"type\":\"set\",\"settings\":" + fields + "}").change.fields);
+
+  protocol::Status status;
+  status.version = "0.5.0";
+  status.ringing = true;
+  status.prayers[2] = "15:40";
+  status.rssi = -61;
+  TEST_ASSERT_FALSE(deserializeJson(doc, protocol::statusReport(status)));
+  TEST_ASSERT_TRUE(doc["ringing"].as<bool>());
+  TEST_ASSERT_EQUAL(5, doc["prayers"].size());
+  TEST_ASSERT_EQUAL_STRING("15:40", doc["prayers"][2]);
+  TEST_ASSERT_EQUAL(-61, doc["rssi"]);
+
+  const String id = "0123abcd-0123-0123-0123-0123456789ab", secret(std::string(64, 'f'));
+  TEST_ASSERT_FALSE(deserializeJson(doc, protocol::hello(id, secret, "0.4-39-g034b3ac-dirty")));
+  TEST_ASSERT_EQUAL_STRING(id.c_str(), doc["id"]);
+  TEST_ASSERT_EQUAL_STRING(secret.c_str(), doc["secret"]);
+  TEST_ASSERT_EQUAL_STRING("0.4-39-g034b3ac-dirty", doc["version"]);
+  TEST_ASSERT_EQUAL_STRING("{\"cmd\":\"answer\",\"about\":\"city\",\"ok\":false,\"text\":\"No\"}", protocol::answer("city", false, "No").c_str());
+  TEST_ASSERT_EQUAL_STRING("{\"cmd\":\"update\",\"failed\":\"old\"}", protocol::updateFailed("old").c_str());
+
+  uint8_t columns[32], out[33];
+  for (int i = 0; i < 32; i++)
+    columns[i] = i + 100;
+  protocol::screen(columns, out);
+  TEST_ASSERT_EQUAL(3, out[0]);
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(columns, out + 1, 32);
+}
+
+void test_registration()
+{
+  String id = "old", secret = "old";
+  for (const char *text : {"", "{}", "{\"error\":\"Too many\"}", "{\"id\":\"a\"}", "{\"id\":1,\"secret\":2}", "<html>"})
+    TEST_ASSERT_FALSE(protocol::parseRegistration(text, strlen(text), id, secret));
+  TEST_ASSERT_EQUAL_STRING("old", id.c_str());
+  const char *good = "{\"id\":\"a-b\",\"secret\":\"xyz\"}";
+  TEST_ASSERT_TRUE(protocol::parseRegistration(good, strlen(good), id, secret));
+  TEST_ASSERT_EQUAL_STRING("a-b", id.c_str());
+  TEST_ASSERT_EQUAL_STRING("xyz", secret.c_str());
+}
+
 int main(int, char **)
 {
   UNITY_BEGIN();
@@ -502,5 +677,12 @@ int main(int, char **)
   RUN_TEST(test_every_arabic_letter_can_be_drawn);
   RUN_TEST(test_joined_letters_touch_on_the_line);
   RUN_TEST(test_banner_direction);
+  RUN_TEST(test_server_welcome_and_refused);
+  RUN_TEST(test_server_set);
+  RUN_TEST(test_server_message_and_actions);
+  RUN_TEST(test_server_update);
+  RUN_TEST(test_server_damaged_messages_are_ignored);
+  RUN_TEST(test_messages_to_the_server);
+  RUN_TEST(test_registration);
   return UNITY_END();
 }

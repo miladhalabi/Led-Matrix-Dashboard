@@ -11,6 +11,7 @@
 #include "arabicScroll.h"
 #include "display.h"
 #include "pages.h"
+#include "screenCopy.h"
 
 #define HARDWARE_TYPE MD_MAX72XX::FC16_HW
 #define MAX_DEVICES 4
@@ -62,6 +63,7 @@ void handleDisplayTask(void *parameter)
 {
   for (;;)
   {
+    updateScreenCopy();
     applyBrightness();
 
     // If OTA update is in progress, show the OTA status text instead of normal display
@@ -83,9 +85,15 @@ void handleDisplayTask(void *parameter)
       continue;
     }
 
-    if (millis() - lastPageTime >= PAGE_INTERVAL_MS)
+    const bool showNow = pageRequested();
+    if (showNow)
     {
-      if (animationDone())
+      stopArabicScroll();
+      myDisplay.displayClear();
+    }
+    if (showNow || millis() - lastPageTime >= PAGE_INTERVAL_MS)
+    {
+      if (showNow || animationDone())
       {
         showNextPage();
         delay(100);

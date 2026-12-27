@@ -5,6 +5,7 @@
 #include <Wire.h>
 #include <esp_task_wdt.h>
 #include <display/display.h>
+#include <display/screenCopy.h>
 #include <utils/utils.h>
 #include <flashUtils/flashUtils.h>
 #include <converters/converters.h>
@@ -66,6 +67,7 @@ void handleEncoder()
   delay(1000);
   for (;;)
   {
+    updateScreenCopy();
     // Make way for the alarm (the display task starts it), and do not stay open forever
     if (alarmDue() || millis() - lastInput > MENU_IDLE_MS)
     {

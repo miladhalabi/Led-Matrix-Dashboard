@@ -8,7 +8,8 @@
 
 void startArabicScroll(const String &text);
 
-bool arabicScrolling(); // a message is on its way
+bool arabicScrolling();
+void stopArabicScroll(); // to show something else at once // a message is on its way
 
 /** Moves the message on when it is time. Returns true once, when it has left the matrix. */
 bool arabicScrollStep();

@@ -190,7 +190,8 @@ Tagged releases (`v*`) on GitHub publish `firmware.bin` together with its `firmw
 | `src/wifi/` | WiFi portal and the Telegram fields in it. |
 | `src/arabic/` | Arabic text: joining, direction and the 8-pixel font. |
 | `src/shared/`, `src/textUtils/` | Small helpers. |
-| `test/` | Unit tests that run on the PC. |
+| `src/server/` | Messages to and from a Big Matrix server. Not connected yet, see [the plan](BIG_MATRIX_PLAN.md). |
+| `test/` | Unit tests that run on the PC, and [a simulated clock](DOCUMENTATION.md#simulated-clock). |
 
 ---
 

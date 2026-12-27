@@ -55,7 +55,23 @@ namespace
   bool alarmShowing = false;
   unsigned long alarmShownAt = 0;
   unsigned long lastAlarmCheck = 0;
+
+  // The alarm screen and the sound belong to two tasks, and both must notice a stop. So this counts the
+  // requests, and each task compares it with the number it has seen.
+  volatile uint32_t stopRequests = 0;
+  volatile bool soundOn = false;
+
+  bool stopRequested(uint32_t &seen)
+  {
+    const uint32_t now = stopRequests;
+    const bool requested = now != seen;
+    seen = now;
+    return requested;
+  }
 }
+
+void stopRinging() { stopRequests = stopRequests + 1; }
+bool isRinging() { return soundOn; }
 
 // True when the alarm should start now. The local menu asks too, so it can make way for the alarm.
 bool alarmDue()
@@ -78,9 +94,11 @@ bool alarmDue()
 // While it returns true the display shows "ALARM" and the caller must leave the matrix alone.
 bool HandleAlarmTask()
 {
+  static uint32_t seenStops = 0;
+  const bool stop = stopRequested(seenStops);
   if (alarmShowing)
   {
-    if (millis() - alarmShownAt > ALARM_SCREEN_MS || longpress(PRESS_PIN, 20, 0))
+    if (millis() - alarmShownAt > ALARM_SCREEN_MS || stop || longpress(PRESS_PIN, 20, 0))
     {
       Serial.println("alarm goes");
       AlarmExit = true;
@@ -107,8 +125,10 @@ void alarmRing(void *parameter)
   unsigned long oldAzanTime = 0;
   bool ringed = false;
   bool Azan = false;
+  uint32_t seenStops = 0;
   for (;;)
   {
+    const bool stop = stopRequested(seenStops);
     if (ringSent == true)
     {
       oldRingTime = millis();
@@ -125,18 +145,13 @@ void alarmRing(void *parameter)
       Azan = true;
     }
 
-    if ((longpress(PRESS_PIN, 20, 0) && ringed == true) || (longpress(PRESS_PIN, 20, 0) && Azan == true) || ((millis() - oldRingTime > 180000) && ringed == true) || ((millis() - oldAzanTime > 234000) && Azan == true))
+    if ((stop && (ringed || Azan)) || (longpress(PRESS_PIN, 20, 0) && ringed == true) || (longpress(PRESS_PIN, 20, 0) && Azan == true) || ((millis() - oldRingTime > 180000) && ringed == true) || ((millis() - oldAzanTime > 234000) && Azan == true))
     {
-      player.stop();
-      if (ringed == true)
-      {
-        ringed = false;
-      }
-      else if (Azan == true)
-      {
-        Azan = false;
-      }
+      player.stop(); // there is one player, so this ends both
+      ringed = false;
+      Azan = false;
     }
+    soundOn = ringed || Azan;
     vTaskDelay(20 / portTICK_PERIOD_MS); // without this the task spins and starves the others
   }
 }

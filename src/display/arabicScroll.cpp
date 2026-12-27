@@ -37,6 +37,12 @@ void startArabicScroll(const String &text)
 
 bool arabicScrolling() { return active; }
 
+void stopArabicScroll()
+{
+  active = false;
+  banner = Banner(); // give the memory back
+}
+
 bool arabicScrollStep()
 {
   if (!active || millis() - lastStep < STEP_MS)
@@ -48,7 +54,6 @@ bool arabicScrollStep()
   draw(matrix);
   if (step < banner.steps(matrix.getColumnCount()))
     return false;
-  active = false;
-  banner = Banner(); // give the memory back
+  stopArabicScroll();
   return true;
 }

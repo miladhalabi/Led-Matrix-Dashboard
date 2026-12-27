@@ -28,6 +28,9 @@ namespace
   char dateText[128];
   char prayerText[48];
   char setupText[96];
+  char pairingText[48];
+
+  SharedString pairingCode;
 
   const char *hold(char *buffer, size_t size, const String &text)
   {
@@ -121,19 +124,57 @@ const uint8_t PROGMEM heart[F_HEART * W_HEART] =
     myDisplay.displayScroll(hold(setupText, sizeof(setupText), text), PA_CENTER, PA_SCROLL_LEFT, 50);
   }
 
+  bool needsPairing() { return pairingCode.get().length() > 0; }
+
+  // "Big Matrix code: K7F 2QM"
+  void showPairingPage()
+  {
+    const String code = pairingCode.get();
+    const unsigned int half = code.length() / 2;
+    const String text = "Big Matrix code: " + code.substring(0, half) + " " + code.substring(half);
+    myDisplay.displayScroll(hold(pairingText, sizeof(pairingText), text), PA_CENTER, PA_SCROLL_LEFT, 50);
+  }
+
   const Page PAGES[] = {
       {"setup", needsSetup, showSetupPage},
+      {"pairing", needsPairing, showPairingPage},
       {"message", always, showMessagePage},
       {"prayer", prayerTimesKnown, showPrayerPage},
       {"date", always, showDatePage},
   };
 
   size_t nextPage = 0;
+  volatile int requestedPage = -1; // an index into PAGES
+}
+
+void requestPage(const char *name)
+{
+  for (size_t i = 0; i < sizeof(PAGES) / sizeof(PAGES[0]); i++)
+  {
+    if (strcmp(PAGES[i].name, name) == 0)
+      requestedPage = (int)i;
+  }
+}
+
+bool pageRequested() { return requestedPage >= 0; }
+
+void setPairingCode(const String &code)
+{
+  if (code == pairingCode.get())
+    return;
+  pairingCode.set(code);
+  if (code.length() > 0)
+    requestPage("pairing");
 }
 
 void showNextPage()
 {
   const size_t count = sizeof(PAGES) / sizeof(PAGES[0]);
+  if (requestedPage >= 0)
+  {
+    nextPage = requestedPage;
+    requestedPage = -1;
+  }
   for (size_t tried = 0; tried < count; tried++)
   {
     const Page &page = PAGES[nextPage];

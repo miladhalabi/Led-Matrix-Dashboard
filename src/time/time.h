@@ -20,5 +20,9 @@ bool alarmDue();        // true when the alarm should start now
 bool HandleAlarmTask(); // true while the alarm screen is showing
 void alarmRing(void *parameter);
 
+// Safe from any task.
+void stopRinging(); // stops the alarm or azan, like pressing the button
+bool isRinging();   // true while the alarm or azan plays
+
 
 #endif

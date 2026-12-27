@@ -20,6 +20,13 @@ public:
   String(int v) : s_(std::to_string(v)) {}
   String(unsigned int v) : s_(std::to_string(v)) {}
   String(long v) : s_(std::to_string(v)) {}
+  String(unsigned long v) : s_(std::to_string(v)) {}
+
+  // used by ArduinoJson
+  bool concat(const char *s) { s_ += s; return true; }
+  bool concat(const char *s, unsigned int n) { s_.append(s, n); return true; }
+  bool concat(char c) { s_ += c; return true; }
+  bool reserve(unsigned int) { return true; }
 
   unsigned int length() const { return (unsigned int)s_.size(); }
   const char *c_str() const { return s_.c_str(); }
@@ -29,6 +36,11 @@ public:
   bool endsWith(const String &p) const { return s_.size() >= p.s_.size() && s_.compare(s_.size() - p.s_.size(), p.s_.size(), p.s_) == 0; }
 
   int indexOf(char c) const { return indexOf(c, 0); }
+  int indexOf(const String &text) const
+  {
+    size_t at = s_.find(text.s_);
+    return at == std::string::npos ? -1 : (int)at;
+  }
   int indexOf(char c, unsigned int from) const
   {
     if (from >= s_.size())
@@ -79,6 +91,7 @@ public:
 
   String &operator+=(const String &o) { s_ += o.s_; return *this; }
   String &operator+=(char c) { s_ += c; return *this; }
+  String &operator+=(int v) { s_ += std::to_string(v); return *this; }
   friend String operator+(const String &a, const String &b) { return String(a.s_ + b.s_); }
   bool operator==(const String &o) const { return s_ == o.s_; }
   bool operator!=(const String &o) const { return s_ != o.s_; }
