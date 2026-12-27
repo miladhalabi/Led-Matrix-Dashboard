@@ -7,6 +7,7 @@
 #include <arabic/arabicFont.h>
 #include <ArduinoJson.h>
 #include <server/protocol.h>
+#include <parsers/parsers.h>
 
 // Pure-logic modules under test (see src/).
 int nat(int number);
@@ -204,6 +205,60 @@ void test_parseSpriteData_rejects_bad_input()
   TEST_ASSERT_FALSE(parseSpriteData("anim,x,2,00", data, frames, width));
   TEST_ASSERT_FALSE(parseSpriteData("anim", data, frames, width));
   TEST_ASSERT_NULL(data);
+}
+
+static String framesText(int count, const char *perSecond, const String &letters)
+{
+  return String("frames,") + String(count) + "," + perSecond + "," + letters;
+}
+static String repeated(const char *text, int times)
+{
+  String out;
+  for (int i = 0; i < times; i++)
+    out += text;
+  return out;
+}
+
+void test_parseFrames_reads_whole_pictures()
+{
+  uint8_t data[MAX_FRAMES * FRAME_COLUMNS] = {0};
+  uint8_t count = 0, perSecond = 0;
+  // 32 bytes: 01 02 03 ten times, then ff 80
+  const String one = repeated("AQID", 10) + "/4A=";
+  TEST_ASSERT_TRUE(parseFrames(framesText(1, "8", one), data, count, perSecond));
+  TEST_ASSERT_EQUAL(1, count);
+  TEST_ASSERT_EQUAL(8, perSecond);
+  TEST_ASSERT_EQUAL_HEX8(0x01, data[0]);
+  TEST_ASSERT_EQUAL_HEX8(0x03, data[29]);
+  TEST_ASSERT_EQUAL_HEX8(0xFF, data[30]);
+  TEST_ASSERT_EQUAL_HEX8(0x80, data[31]);
+
+  const String longest = framesText(24, "20", repeated("////", 256));
+  TEST_ASSERT_TRUE(longest.length() <= protocol::MAX_MESSAGE_BYTES);
+  TEST_ASSERT_TRUE(parseFrames(longest, data, count, perSecond));
+  TEST_ASSERT_EQUAL(24, count);
+  TEST_ASSERT_EQUAL_HEX8(0xFF, data[MAX_FRAMES * FRAME_COLUMNS - 1]);
+}
+
+void test_parseFrames_refuses_damaged_text()
+{
+  uint8_t data[MAX_FRAMES * FRAME_COLUMNS];
+  memset(data, 0x55, sizeof(data));
+  uint8_t count = 7, perSecond = 7;
+  const String one = repeated("AQID", 10) + "/4A=";
+  const String bad[] = {
+      framesText(2, "8", one),                             // too short
+      framesText(1, "8", one + "AQID"),                    // too long
+      framesText(1, "8", repeated("AQID", 10) + "/*A="),   // not base64
+      framesText(0, "8", one), framesText(25, "8", repeated("AQID", 267)),
+      framesText(1, "0", one), framesText(1, "21", one), framesText(1, "", one), framesText(1, "-8", one),
+      String("frames,1"), String("frames,1,"), String("frames,1,8"), String("frames,1,8,"), String("frames,"), String("")};
+  for (const String &text : bad)
+    TEST_ASSERT_FALSE_MESSAGE(parseFrames(text, data, count, perSecond), text.c_str());
+  TEST_ASSERT_EQUAL(7, count);
+  TEST_ASSERT_EQUAL_HEX8(0x55, data[0]);
+  TEST_ASSERT_FALSE(isFrames("frames, and other words")); // a normal message
+  TEST_ASSERT_TRUE(isFrames("frames,1,8,"));
 }
 
 // ---------------------------------------------------------------- azan
@@ -607,10 +662,12 @@ void test_messages_to_the_server()
   protocol::Status status;
   status.version = "0.5.0";
   status.ringing = true;
+  status.time = "14:20";
   status.prayers[2] = "15:40";
   status.rssi = -61;
   TEST_ASSERT_FALSE(deserializeJson(doc, protocol::statusReport(status)));
   TEST_ASSERT_TRUE(doc["ringing"].as<bool>());
+  TEST_ASSERT_EQUAL_STRING("14:20", doc["time"]);
   TEST_ASSERT_EQUAL(5, doc["prayers"].size());
   TEST_ASSERT_EQUAL_STRING("15:40", doc["prayers"][2]);
   TEST_ASSERT_EQUAL(-61, doc["rssi"]);
@@ -660,6 +717,8 @@ int main(int, char **)
   RUN_TEST(test_parseSpriteData_reads_frames_width_and_bytes);
   RUN_TEST(test_parseSpriteData_replaces_the_previous_animation);
   RUN_TEST(test_parseSpriteData_rejects_bad_input);
+  RUN_TEST(test_parseFrames_reads_whole_pictures);
+  RUN_TEST(test_parseFrames_refuses_damaged_text);
   RUN_TEST(test_azan_is_due_once_per_prayer);
   RUN_TEST(test_azan_is_not_missed_after_a_short_gap);
   RUN_TEST(test_azan_does_not_catch_up_when_the_clock_is_changed);

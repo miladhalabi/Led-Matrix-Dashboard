@@ -212,6 +212,7 @@ namespace protocol
     doc["cmd"] = "status";
     doc["version"] = status.version;
     doc["ringing"] = status.ringing;
+    doc["time"] = status.time;
     JsonArray prayers = doc.createNestedArray("prayers");
     for (const String &time : status.prayers)
       prayers.add(time);

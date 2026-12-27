@@ -141,7 +141,13 @@ anim,<frames>,<width>,<bytes>
 
 A frame is `<width>` bytes, one per column from left to right; in each byte the lowest bit is the top row. Frames follow each other, so there are `frames × width` bytes (at most 512, width at most 32), written as two hex digits each, with optional spaces or commas between them. The word `anim` must be in lower case. The sprite crosses the display from left to right, changing frame at every step.
 
-Easier than typing hex: draw it in **Pixel Studio** (`../Led-Matrix-Studio`), a phone app with a live preview that produces this command for you.
+Animations that use the whole matrix have another form, and stay in place instead of crossing the display:
+
+```
+frames,<count>,<per second>,<base64>
+```
+
+Each of the 1 to 24 frames is 32 bytes in the same column format, all of them together written as base64. They play 1 to 20 times a second, and repeat for at least 6 seconds. The **studio** on the Big Matrix website makes them for you.
 
 ### Local Control (Rotary Encoder)
 The device features a complete on-device menu system for offline configuration.

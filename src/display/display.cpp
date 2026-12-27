@@ -10,6 +10,7 @@
 #include <settings/settings.h>
 #include "arabicScroll.h"
 #include "display.h"
+#include "framePlayer.h"
 #include "pages.h"
 #include "screenCopy.h"
 
@@ -56,6 +57,8 @@ void applyBrightness(bool force)
 // Moves whatever is on the matrix. True when it has finished.
 static bool animationDone()
 {
+  if (framesPlaying())
+    return framesStep();
   return arabicScrolling() ? arabicScrollStep() : myDisplay.displayAnimate();
 }
 
@@ -89,6 +92,7 @@ void handleDisplayTask(void *parameter)
     if (showNow)
     {
       stopArabicScroll();
+      stopFrames();
       myDisplay.displayClear();
     }
     if (showNow || millis() - lastPageTime >= PAGE_INTERVAL_MS)

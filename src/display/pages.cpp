@@ -11,6 +11,7 @@
 #include <arabic/arabicText.h>
 #include "arabicScroll.h"
 #include "display.h"
+#include "framePlayer.h"
 #include "pages.h"
 
 /**
@@ -64,10 +65,12 @@ const uint8_t PROGMEM heart[F_HEART * W_HEART] =
 
   bool always() { return true; }
 
-  // The user's text, or one of the built-in animations when the text is "pacman", "heart" or "anim...".
+  // The user's text, or an animation: "frames,..." from the studio, "anim,...", or the built-in "pacman" and "heart".
   void showMessagePage()
   {
     const String message = scrolling.get();
+    if (isFrames(message) && startFrames(message))
+      return;
     if (message == "pacman")
     {
       myDisplay.displayText("", PA_CENTER, 50, PAUSE_TIME, PA_SPRITE, PA_SPRITE);

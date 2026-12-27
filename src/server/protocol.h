@@ -11,7 +11,7 @@
 namespace protocol
 {
   const size_t MAX_INCOMING = 4096;      // longer messages are ignored
-  const size_t MAX_MESSAGE_BYTES = 1100; // the longest text for the matrix (an animation of 512 bytes)
+  const size_t MAX_MESSAGE_BYTES = 1100; // the longest text for the matrix (both kinds of animations fit)
   const int SCREEN_COLUMNS = 32;
   const size_t SCREEN_BYTES = 1 + SCREEN_COLUMNS;
   const uint8_t SCREEN_TYPE = 3; // the first byte. 1 and 2 are pictures of the color panels
@@ -105,6 +105,7 @@ namespace protocol
   {
     String version;
     bool ringing = false;
+    String time; // the clock's own, "14:20"
     String prayers[5]; // "04:35", empty while unknown
     uint32_t freeHeap = 0;
     uint32_t largestBlock = 0;

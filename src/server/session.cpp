@@ -3,6 +3,7 @@
 #include <arabic/arabicText.h>
 #include <display/pages.h>
 #include <display/screenCopy.h>
+#include <formaters/formaters.h>
 #include <location/location.h>
 #include <parsers/parsers.h>
 #include <prayerTime/azanSchedule.h>
@@ -83,7 +84,7 @@ void ServerSession::run(const protocol::Command &command)
     lastLook_ = millis();
     return;
   case CommandType::Update:
-    link_.sendText(protocol::updateFailed("unsupported")); // step 7 of the plan
+    link_.sendText(protocol::updateFailed("unsupported")); // step 9 of the plan
     return;
   default:
     text = "This clock does not know this command. It may need an update";
@@ -144,12 +145,15 @@ bool ServerSession::change(const SettingsChange &change, String &text)
 
 bool ServerSession::showMessage(const String &message, String &text)
 {
-  const bool animation = message.startsWith("anim,");
+  const bool frames = isFrames(message);
+  const bool animation = frames || message.startsWith("anim,");
   if (animation)
   {
+    uint8_t pictures[MAX_FRAMES * FRAME_COLUMNS];
+    uint8_t count, perSecond;
     uint8_t *data = nullptr;
-    uint8_t frames, width;
-    const bool good = parseSpriteData(message, data, frames, width);
+    uint8_t width;
+    const bool good = frames ? parseFrames(message, pictures, count, perSecond) : parseSpriteData(message, data, count, width);
     delete[] data;
     if (!good)
     {
@@ -209,6 +213,8 @@ void ServerSession::reportStatus()
   protocol::Status status;
   status.version = FIRMWARE_VERSION;
   status.ringing = ringing_;
+  const DateTime now = rtcNow();
+  status.time = formatTime24(now.hour() * 60 + now.minute());
   const PrayerTimes times = prayerTimes();
   for (int i = 0; i < PRAYER_COUNT; i++)
     status.prayers[i] = times.at[i];

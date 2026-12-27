@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <ctype.h>
 #include <new>
+#include "parsers.h"
 
 String removeStartWord(const String &input , String wordToRemove)
 {
@@ -76,6 +77,66 @@ bool parseSpriteData(const String &input, uint8_t *&output, uint8_t &frames, uin
   output = data;
   frames = (uint8_t)newFrames;
   width = (uint8_t)newWidth;
+  return true;
+}
+
+bool isFrames(const String &text)
+{
+  return text.startsWith("frames,") && isdigit((unsigned char)text[7]);
+}
+
+static int base64Value(char c)
+{
+  if (c >= 'A' && c <= 'Z')
+    return c - 'A';
+  if (c >= 'a' && c <= 'z')
+    return c - 'a' + 26;
+  if (c >= '0' && c <= '9')
+    return c - '0' + 52;
+  return c == '+' ? 62 : c == '/' ? 63 : -1;
+}
+
+bool parseFrames(const String &input, uint8_t output[MAX_FRAMES * FRAME_COLUMNS], uint8_t &count, uint8_t &perSecond)
+{
+  if (!isFrames(input))
+    return false;
+  char *end = nullptr;
+  const long newCount = strtol(input.c_str() + 7, &end, 10);
+  if (*end != ',' || newCount < 1 || newCount > MAX_FRAMES || !isdigit((unsigned char)end[1]))
+    return false;
+  const long newSpeed = strtol(end + 1, &end, 10);
+  if (*end != ',' || newSpeed < 1 || newSpeed > 20)
+    return false;
+
+  // Check all of it first, so that a damaged text does not leave half an animation behind.
+  const char *data = end + 1;
+  const size_t size = (size_t)newCount * FRAME_COLUMNS, letters = (size * 4 + 2) / 3;
+  for (size_t i = 0; i < letters; i++)
+  {
+    if (base64Value(data[i]) < 0) // also the end of a text that is too short
+      return false;
+  }
+  for (const char *rest = data + letters; *rest; rest++)
+  {
+    if (*rest != '=')
+      return false;
+  }
+
+  uint32_t bits = 0;
+  int held = 0;
+  size_t written = 0;
+  for (size_t i = 0; i < letters && written < size; i++)
+  {
+    bits = (bits << 6) | (uint32_t)base64Value(data[i]);
+    held += 6;
+    if (held >= 8)
+    {
+      held -= 8;
+      output[written++] = (uint8_t)(bits >> held);
+    }
+  }
+  count = (uint8_t)newCount;
+  perSecond = (uint8_t)newSpeed;
   return true;
 }
 

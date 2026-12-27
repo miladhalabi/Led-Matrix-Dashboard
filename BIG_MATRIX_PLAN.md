@@ -1,6 +1,6 @@
 # Plan: control the clock from Big Matrix
 
-Written on 2026-12-27, from the code of both projects. **Steps 1 and 2 are done**, the others are not started.
+Written on 2026-12-27, from the code of both projects. **Steps 1 to 3 are done, and step 4 except for a try with the real AI.** The others are not started.
 
 ## Goal
 
@@ -42,13 +42,13 @@ The clock opens one WebSocket to `/ws/device`, the address the panels use. The f
 |---|---|---|
 | Clock | `{"id","secret","version"}` | Who I am |
 | Clock | `{"cmd":"settings", ...}` | All my settings, after connecting and after each change |
-| Clock | `{"cmd":"status", ...}` | Version, alarm ringing, prayer times, memory, WiFi signal, time running. Every 10 seconds |
+| Clock | `{"cmd":"status", ...}` | Version, the clock's own time, alarm ringing, prayer times, memory, WiFi signal, time running. Every 10 seconds |
 | Clock | `{"cmd":"answer","n":7,"ok":false,"text":"..."}` | How command number 7 went, in words for the user. Sent after the settings |
 | Clock | binary: type `3`, then 32 bytes | What I show now, one byte per column. Only while somebody watches |
 | Server | `{"type":"welcome","code":"K7F2QM"}` | You are known, start talking. With a code while nobody owns the clock: show it. Sent again without a code once it is added |
 | Server | `{"type":"refused"}` | I do not know you: register again |
 | Server | `{"type":"set","settings":{...}}` | Change these. The clock checks them and reports back |
-| Server | `{"type":"message","text":"..."}` | Scroll this text now, Arabic included. A text that begins with `anim,` is an animation from Pixel Studio |
+| Server | `{"type":"message","text":"..."}` | Scroll this text now, Arabic included. A text that begins with `frames,` is an animation from the studio (see step 4), one that begins with `anim,` a small picture that crosses the matrix |
 | Server | `{"type":"do","action":"stop"}` | `stop` the alarm or azan, `ring` to test the sound, show the next `prayer` |
 | Server | `{"type":"look"}` | Somebody is watching: send what you show for the next 5 seconds. Repeat while they watch |
 | Server | `{"type":"update", ...}` | A signed update is ready, as for panels |
@@ -62,7 +62,7 @@ wrong one from the server does no harm.
 
 ## Steps
 
-Each step ends in something that works, and can be committed on its own. Steps 1 to 5 need no device.
+Each step ends in something that works, and can be committed on its own. Steps 1 to 7 need no device.
 
 ### Step 1: simulated clock (this project), done
 
@@ -102,23 +102,69 @@ Traps that were in the code, each with a test now:
 
 `test/clock.test.ts` also runs the simulated clock of this project against the server, if it is built.
 
-### Step 3: website (Big Matrix)
+### Step 3: website (Big Matrix), done
 
-- A clock page in `web/m3/` (list the panels with `?clocks=1`): live matrix, message box, alarm, azan and city, night mode, brightness, volume, status.
-- The live matrix draws red dots from the 32 bytes.
-- Store and Pictures explain that they are for color panels when a clock is chosen.
+- `web/m3/clock.js` is the page of a clock: live matrix, message, prayer times with azan, city and method, alarm, volume,
+  night mode, brightness, name and state. It shows only what the clock has reported.
+- The page exists in the newer version of the website, `/m3/`. The older one at `/` lists clocks and leads there.
+- Store and Pictures say that they are for color panels when a clock is chosen.
 
-**Done when** you can control the simulated clock from a phone browser. This is the first version you can try yourself.
+To try it without a clock, run these in two terminals, open the website, and enter the code under **Panels**:
 
-### Step 4: Android app (Big Matrix)
+```bash
+npm start                                                                    # in big_matrix
+.pio/simulator/clock --server http://127.0.0.1:3000 --online                 # in this project
+```
 
-- `ClockScreen.kt` with the same controls, chosen by `kind`. `Models.kt`, `Api.kt` and `AppModel.kt` learn the new calls.
+### Step 4: studio for the clock (both), built
+
+A page on the website to draw animations for the whole 32x8 matrix, by hand first and then with AI. It is made from
+scratch: nothing comes from Pixel Studio.
+
+- **By hand:** draw and erase dots, frames with add, copy, move and delete, speed, live preview, undo, save to the account,
+  show on the clock.
+- **On the clock:** `src/display/framePlayer.*` plays `frames,<count>,<per second>,<base64>`: up to 24 frames of 32 bytes.
+  That fits into a message the clock already accepts and keeps, so no limit had to grow.
+- **AI:** the model does not draw frames. It draws each thing once and says how it moves, and our code makes the frames.
+  Then it looks at a picture of the result and corrects it. Every version is kept, because a correction can be worse.
+
+| Use | Model | Cost, measured on 2026-12-27 |
+|---|---|---|
+| Clock, best (normal) | `anthropic/claude-sonnet-5.6` | 1.5 cents for a drawing, about the same for a correction |
+| Clock, quick | `moonshotai/kimi-k3.2-flash` | 0.1 cents |
+| Color panels, later | `black-forest-labs/flux-3-image-klein` | 0.8 cents for a still picture |
+
+- The key for OpenRouter is only on the server, in `OPENROUTER_API_KEY`. Without it the studio works by hand.
+- Every person has a daily limit: 10 best and 50 quick drawings.
+- Later, after a test of their own: AI pictures for color panels, and making those move.
+
+In Big Matrix: `web/m3/studio.js` is the page, `server/studio.ts` keeps the drawings and counts the limits, and
+`server/artist.ts` asks the model, reads its answer and makes the frames.
+
+| Address | Meaning |
+|---|---|
+| `GET /api/studio` | Your drawings, and how many AI drawings are left today (`null` without a key) |
+| `POST /api/drawings`, `PUT` and `DELETE /api/drawings/:id` | `{"name","fps","frames"}`, the frames as base64 |
+| `POST /api/studio/draw` | `{"idea","quality"}`, or with `"plan"` and `"change"` to change a drawing. Returns every version |
+
+**Not tried yet:** the real AI service, because that needs a key on the server. All tests use a pretend one that gives the
+answers the real models gave before. Whether a model corrects itself well from a picture is therefore still open.
+
+**Done when** a drawing made by hand (works) and one made by the real AI both play on the simulated clock.
+
+### Step 5: invites (Big Matrix)
+
+A link to share a clock with somebody else's account, a link to join the server, or both. **To decide first.**
+
+### Step 6: Android app (Big Matrix)
+
+- `ClockScreen.kt` with the same controls, the studio and invites, chosen by `kind`. `Models.kt`, `Api.kt` and `AppModel.kt` learn the new calls.
 - Pairing uses the 6-character code, which the app supports already. The clock does not use Bluetooth.
 - Control without the server stays a feature of the big panels.
 
 **Done when** the app's tests pass and it controls the simulated clock.
 
-### Step 5: clock firmware (this project)
+### Step 7: clock firmware (this project)
 
 - In `src/server/`: a task that keeps the connection, tries again with growing waits, and never blocks clock, alarm or azan.
 - The server address is a new field on the setup page. Empty means off, and then nothing changes for the clock.
@@ -128,9 +174,9 @@ Traps that were in the code, each with a test now:
 
 **Done when** the firmware builds, all earlier tests and simulations pass, and the memory it needs on paper is known.
 
-### Step 6: test on a real clock
+### Step 8: test on a real clock
 
-This decides whether the design holds, so do it before step 7.
+This decides whether the design holds, so do it before step 9. As soon as a clock is at hand, steps 7 and 8 come first.
 
 - Install over USB and let it run for a day with WiFi, Telegram and the server connected.
 - Read the `Health:` lines: free memory and largest free block must stay well above the restart limits.
@@ -139,7 +185,7 @@ This decides whether the design holds, so do it before step 7.
 **If memory is too small**, in this order: use plain `http` inside the home network, let the server fetch weather and
 prayer times, or let the server talk to Telegram so the clock needs only one connection.
 
-### Step 7: updates over WiFi (both)
+### Step 9: updates over WiFi (both)
 
 - The clock gets versions such as `0.5.0`. Today it uses the git description, which cannot be compared.
 - Releases for the clock live apart from those of the panels, and the signed text names the chip. So a panel refuses
@@ -153,9 +199,9 @@ prayer times, or let the server talk to Telegram so the clock needs only one con
 
 | Risk | What we do |
 |---|---|
-| Too little memory on the basic ESP32 for Telegram and the server | Measured in step 6, with three ways out |
-| No device at the moment | Steps 1 to 5 run against the simulator, which uses the real display and message code |
-| The simulator cannot show WiFi, memory, sound or brightness problems | Step 6 is a full day on a real clock |
+| Too little memory on the basic ESP32 for Telegram and the server | Measured in step 8, with three ways out |
+| No device at the moment | Steps 1 to 7 run against the simulator, which uses the real display and message code |
+| The simulator cannot show WiFi, memory, sound or brightness problems | Step 8 is a full day on a real clock |
 | At home the connection is not encrypted, as for the panels today | Use it only in a network you trust, and `https` outside |
 
 ## Not in this plan
@@ -167,4 +213,4 @@ clock. The first two fit well afterwards, because the app is then the best place
 
 **Where will the server run?** At home, the app works on your WiFi, and Cloudflare Tunnel could open it to the outside.
 On a rented server it works everywhere, but the clock then needs an encrypted connection, which uses more memory.
-Steps 1 to 4 are the same either way, so this can wait until step 5.
+Steps 1 to 6 are the same either way, so this can wait until step 7.

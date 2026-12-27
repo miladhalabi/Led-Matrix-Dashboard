@@ -237,6 +237,13 @@ def messages(start, server):
         assert c.wait('answer')['ok']
         pictures = watch(c, 4)
         assert shown in tape(pictures) or any(shown in p for p in pictures), f'"{text}" is not shown at once'
+    first, second = bytes(range(1, 33)), bytes([0xff, 0] * 16)  # an animation of the studio uses the whole matrix
+    c.send({'type': 'message', 'n': 1, 'text': 'frames,2,10,' + base64.b64encode(first + second).decode()})
+    assert c.wait('answer')['ok']
+    pictures = watch(c, 3)
+    assert min(pictures.count(first), pictures.count(second)) >= 8, 'the frames are not shown'
+    c.send({'type': 'message', 'text': 'HI'})  # in the middle of the animation
+    assert HI in tape(watch(c, 4))
     c.send({'type': 'message', 'n': 2, 'text': 'السلام عليكم'})
     assert c.wait('answer')['ok']
     pictures = watch(c, 3)
@@ -244,7 +251,7 @@ def messages(start, server):
     c.send({'type': 'message', 'text': 'HI'})  # in the middle of the Arabic text
     assert HI in tape(watch(c, 4))
     c.forget()
-    for text, why in (('a' * 512, 'long'), ('م' * 551, 'long'), ('anim,9,9,00', 'damaged'), ('anim,40,40,00', 'damaged')):
+    for text, why in (('a' * 512, 'long'), ('م' * 551, 'long'), ('anim,9,9,00', 'damaged'), ('anim,40,40,00', 'damaged'), ('frames,2,8,AAAA', 'damaged')):
         c.send({'type': 'message', 'n': 3, 'text': text})
         answer = c.wait('answer')
         assert not answer['ok'] and why in answer['text'], answer
@@ -258,7 +265,8 @@ def alarm(start, server):
     clock = start('--time', '07:00:05')
     c = server.connection()
     c.send({'type': 'welcome'})
-    assert not c.wait('status')['ringing']
+    status = c.wait('status')
+    assert not status['ringing'] and status['time'] == '07:00', status
     c.send({'type': 'set', 'settings': {'alarm': '07:00', 'alarmOn': True, 'music': 3}})
     c.wait('status', lambda m: m['ringing'], 3)
     clock.says('sound: repeats track 3')
