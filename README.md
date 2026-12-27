@@ -6,10 +6,12 @@ A professional, feature-rich IoT dashboard built on ESP32 that integrates Time, 
 
 ## 🌟 Key Features
 
-*   **Dynamic Display**: Rotates between Time, Date (with Weather), and custom Telegram messages.
+*   **Dynamic Display**: Rotates between Time, Date (with Weather), the next prayer ("Asr 15:40 in 1h 20m"), and custom Telegram messages.
 *   **Interactive Telegram Control**: Full "Control Panel" via Telegram Inline Keyboards. No need to type commands—just tap buttons!
-*   **Live Weather Integration**: Real-time temperature and weather glyphs (☀️, ☁️, 🌧️, 🌙) for Damascus (Open-Meteo API).
-*   **Automated Prayer Times (Azan)**: Fetches daily timings via Aladhan API with automatic audio support (Athan) using a DFPlayer Mini.
+*   **Live Weather Integration**: Real-time temperature and weather glyphs (☀️, ☁️, 🌧️, 🌙) for your city (Open-Meteo API).
+*   **Automatic Clock**: Sets itself from the internet, in your city's time zone, daylight saving included.
+*   **Night Mode**: Dims the matrix between the hours you choose.
+*   **Automated Prayer Times (Azan)**: Fetches daily timings for your city via Aladhan API, with a choice of calculation methods and automatic audio support (Athan) using a DFPlayer Mini.
 *   **Remote OTA Updates**: Update the device firmware anywhere in the world by sending a `.bin` file directly to the Telegram bot.
 *   **Local Menu System**: Full on-device configuration using a Rotary Encoder.
 *   **Smart Connectivity**: Automatic WiFi configuration portal (Captive Portal) and robust internet recovery logic.
@@ -114,7 +116,20 @@ Send `/start` to your bot to open the **Live Dashboard**.
 *   **⏰ Set**: Interactive menu to adjust hours, minutes, and AM/PM for the alarm.
 *   **⏰ ON/OFF**: Instant toggle for the alarm.
 *   **🕋 Azan**: Toggle the automated prayer call.
+*   **🌙 Night**: Turn night mode on or off.
+*   **📍 City**: Change the city and how prayer times are calculated.
 *   **🌤 Weather**: Manually force a refresh of the weather data.
+
+These can also be sent as text:
+
+| Command | What it does |
+| :--- | :--- |
+| `city Tripoli, Lebanon` | Sets the city for prayer times, weather and time zone. The part after the comma is only needed when several places share a name. Use English letters. |
+| `method 5` | Chooses the prayer time calculation. `method` alone shows the list. |
+| `night 22:00-06:00 1` | Dims the matrix between these hours. The last number is the brightness, 0 (dimmest) to 8, and can be left out. `night on` and `night off` switch it. |
+| `sync off` | Stops the clock from setting itself, so `time` and `date` work by hand. `sync on` turns it back on. |
+
+A new device starts with Damascus, method 8 (Gulf Region), the automatic clock on and night mode off.
 
 ### Animations
 Send a message that is exactly `heart` or `pacman` to play the built-in animations. To play your own, send:
@@ -136,7 +151,7 @@ The device features a complete on-device menu system for offline configuration.
 Each value starts at its current setting. The menu closes by itself after a minute without input, or when the alarm goes off; anything not confirmed is dropped.
 
 **Available Local Menus:**
-*   `Time`: Set Hour, AM/PM, Minute, Day, Month, and Year.
+*   `Time`: Set Hour, AM/PM, Minute, Day, Month, and Year. While the automatic clock is working it corrects this again; send `sync off` to the bot first.
 *   `Alarm`: Set Alarm Hour, AM/PM, and Minute.
 *   `Bright`: Adjust LED intensity (1-8).
 *   `AlStat`: Toggle Alarm status (ON/OFF).
@@ -165,9 +180,10 @@ Tagged releases (`v*`) on GitHub publish `firmware.bin` together with its `firmw
 | :--- | :--- |
 | `src/settings/` | Every saved setting (alarm, volume, brightness, ...). One struct, thread-safe getters and validated setters. |
 | `src/telegram/` | `telegram.cpp` (bot task, who may talk to it), `commands.cpp` (text commands), `menus.cpp` (inline keyboards), `ota.cpp` (firmware update). |
-| `src/display/` | `display.cpp` (render loop) and `pages.cpp` (the screens that rotate: message, date). |
-| `src/time/`, `src/rtcClock/` | Clock text and alarm; locked access to the RTC chip. |
+| `src/display/` | `display.cpp` (render loop) and `pages.cpp` (the screens that rotate: message, next prayer, date). |
+| `src/time/`, `src/rtcClock/` | Clock text and alarm; locked access to the RTC chip, and setting it from the internet. |
 | `src/prayerTime/`, `src/weather/` | Aladhan and Open-Meteo fetchers. |
+| `src/location/`, `src/nightMode/` | City search; night hours. |
 | `src/encoder/` | The local menu. |
 | `src/health/` | Memory and stack logging, safe restarts, firmware rollback confirmation. |
 | `src/wifi/` | WiFi portal and the Telegram fields in it. |

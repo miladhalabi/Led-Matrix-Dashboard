@@ -12,4 +12,7 @@ bool isSha256(const String &text);
 /** Lower-case hex of `length` bytes, e.g. {0x00, 0xAB} -> "00ab". */
 String toHex(const uint8_t *bytes, size_t length);
 
+/** Text made safe to put in a web address, e.g. "New York" -> "New%20York". */
+String urlEncode(const String &text);
+
 #endif

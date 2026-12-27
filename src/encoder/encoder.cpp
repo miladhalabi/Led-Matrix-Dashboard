@@ -71,7 +71,7 @@ void handleEncoder()
     {
       if (currentState == SET_MUSIC)
         player.stop();
-      myDisplay.setIntensity(settings::get().brightness); // undo an unsaved preview
+      applyBrightness(true); // undo an unsaved preview
       return;
     }
 
@@ -122,6 +122,7 @@ void handleEncoder()
         case 7:
           myDisplay.print("EXIT");
           delay(1000);
+          applyBrightness(true);
           return; // Exit the function
         }
       }

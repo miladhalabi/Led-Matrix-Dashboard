@@ -5,6 +5,10 @@
 #include <telegram/telegram.h>
 #include <utils/utils.h>
 #include <encoder/encoder.h>
+#include <nightMode/nightMode.h>
+#include <rtcClock/rtcClock.h>
+#include <settings/settings.h>
+#include "display.h"
 #include "pages.h"
 
 #define HARDWARE_TYPE MD_MAX72XX::FC16_HW
@@ -25,10 +29,34 @@ uint8_t sunGlyph[] = {0x08, 0x81,0x5A,0x24,0x42,0x42,0x24,0x5A,0x81};
 uint8_t cloudGlyph[] = {0x08,0x70,0x58,0x44,0x44,0x44,0x44,0x58,0x70};
 uint8_t rainGlyph[] = {0x08 ,0x1C,0x96,0x51,0x11,0x91,0x51,0x16,0x1C};
 uint8_t moonGlyph[] = {0x08, 0x80,0x80,0xC0,0xC0,0xE0,0x70,0x3C,0x1F};
+
+void applyBrightness(bool force)
+{
+  static int applied = -1;
+  static unsigned long lastCheck = 0;
+  if (!force && applied >= 0 && millis() - lastCheck < 1000)
+    return;
+  lastCheck = millis();
+
+  const Settings cfg = settings::get();
+  int level = cfg.brightness;
+  if (cfg.nightEnabled)
+  {
+    const DateTime now = rtcNow();
+    if (inNight(now.hour() * 60 + now.minute(), cfg.nightStart, cfg.nightEnd))
+      level = cfg.nightBrightness;
+  }
+  if (force || level != applied)
+    myDisplay.setIntensity(level);
+  applied = level;
+}
+
 void handleDisplayTask(void *parameter)
 {
   for (;;)
   {
+    applyBrightness();
+
     // If OTA update is in progress, show the OTA status text instead of normal display
     if (isOTAUpdating) {
       if (myDisplay.displayAnimate()) {

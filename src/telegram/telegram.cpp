@@ -4,7 +4,7 @@
 #include <wifi/wifi.h>
 #include <flashUtils/flashUtils.h>
 #include <usersManagement/usersManagement.h>
-#include <prayerTime/prayerTime.h>
+#include <shared/network_turn.h>
 #include "telegram.h"
 #include "internal.h"
 
@@ -64,7 +64,14 @@ static void handleText(TBMessage &msg)
 {
   const String text = msg.text;
 
-  if (takeAwaitingMessage())
+  const Awaiting awaited = takeAwaiting();
+  if (awaited == Awaiting::City)
+  {
+    changeCity(msg, text);
+    showMainMenu(msg);
+    return;
+  }
+  if (awaited == Awaiting::Message)
   {
     setScrollMessage(text);
     bot.sendMessage(msg, "✅ Message updated!");
@@ -103,6 +110,7 @@ void handleNewMessage(TBMessage &msg)
 void handleBotTask(void *parameter)
 {
   bot.setUpdateTime(BOT_REQUEST_DELAY);
+  bot.setJsonBufferSize(4096); // a button press comes with the whole menu message; 2 KB is too small for it
 
   // Wait for WiFi and for a token to be entered in the config portal
   while (WiFi.status() != WL_CONNECTED || botToken().length() == 0)

@@ -5,6 +5,9 @@
 #include <converters/converters.h>
 #include <weather/weather.h>
 #include <settings/settings.h>
+#include <prayerTime/prayerTime.h>
+#include <prayerTime/methods.h>
+#include <rtcClock/clockSync.h>
 #include <telegram/telegram.h>
 #include <version/version.h>
 #include "internal.h"
@@ -42,6 +45,12 @@ namespace
   const char *const CB_TIME_M_DN = "time_m_d";
   const char *const CB_TIME_P_TOG = "time_p_t";
   const char *const CB_TIME_SAVE = "time_save";
+  const char *const CB_SYNC_TOGGLE = "sync_toggle";
+
+  const char *const CB_NIGHT_TOGGLE = "night_toggle";
+  const char *const CB_PLACE_MENU = "place_menu";
+  const char *const CB_CITY_EDIT = "city_edit";
+  const char *const CB_METHOD_PREFIX = "method_"; // followed by the method number, e.g. "method_8"
 
   // The alarm / clock being edited with the +/- buttons. Saved only on the save button.
   struct Draft
@@ -51,7 +60,7 @@ namespace
     bool pm = false;
   } draft;
 
-  bool awaitingMessage = false;
+  Awaiting awaiting = Awaiting::Nothing;
 
   void drawTimeEditor(InlineKeyboard &kbd, const char *hUp, const char *mUp, const char *hDn, const char *mDn, const char *pmToggle)
   {
@@ -74,7 +83,7 @@ namespace
 
   void showAlarmMenu(TBMessage &msg)
   {
-    InlineKeyboard kbd;
+    InlineKeyboard kbd(BUFFER_BIG); // buttons that do not fit are dropped silently
     drawTimeEditor(kbd, CB_ALARM_H_UP, CB_ALARM_M_UP, CB_ALARM_H_DN, CB_ALARM_M_DN, CB_ALARM_P_TOG);
     kbd.addButton(settings::get().alarmEnabled ? "Turn OFF" : "Turn ON", CB_ALARM_TOGGLE, KeyboardButtonQuery);
     kbd.addRow();
@@ -85,17 +94,41 @@ namespace
 
   void showTimeMenu(TBMessage &msg)
   {
-    InlineKeyboard kbd;
+    InlineKeyboard kbd(BUFFER_BIG); // buttons that do not fit are dropped silently
     drawTimeEditor(kbd, CB_TIME_H_UP, CB_TIME_M_UP, CB_TIME_H_DN, CB_TIME_M_DN, CB_TIME_P_TOG);
     kbd.addButton("✅ UPDATE RTC", CB_TIME_SAVE, KeyboardButtonQuery);
+    kbd.addRow();
+    kbd.addButton(settings::get().clockSync ? "🌐 Automatic: ON" : "🌐 Automatic: OFF", CB_SYNC_TOGGLE, KeyboardButtonQuery);
     kbd.addRow();
     kbd.addButton("❌ Back", CB_MAIN, KeyboardButtonQuery);
     bot.editMessage(msg, "🕒 *Set System Time*", kbd);
   }
 
+  void showPlaceMenu(TBMessage &msg)
+  {
+    const Settings cfg = settings::get();
+    InlineKeyboard kbd(BUFFER_BIG);
+    kbd.addButton("✏️ Change city", CB_CITY_EDIT, KeyboardButtonQuery);
+    kbd.addRow();
+    int shown = 0;
+    for (const PrayerMethod &method : PRAYER_METHODS)
+    {
+      if (!method.button)
+        continue;
+      const String label = String(method.id == cfg.prayerMethod ? "✅ " : "") + method.name;
+      kbd.addButton(label.c_str(), (String(CB_METHOD_PREFIX) + String((int)method.id)).c_str(), KeyboardButtonQuery);
+      if (++shown % 2 == 0)
+        kbd.addRow();
+    }
+    kbd.addButton("❌ Back", CB_MAIN, KeyboardButtonQuery);
+
+    const char *method = prayerMethodName(cfg.prayerMethod);
+    bot.editMessage(msg, String("📍 *City:* ") + cfg.city + "\n🕋 *Prayer times:* " + (method ? method : "?") + "\n\nChoose how prayer times are calculated (send \"method\" for more):", kbd);
+  }
+
   void showVolMenu(TBMessage &msg)
   {
-    InlineKeyboard kbd;
+    InlineKeyboard kbd(BUFFER_BIG); // buttons that do not fit are dropped silently
     const int levels[] = {5, 10, 15, 20, 25, 30};
     for (int i = 0; i < 6; i++)
     {
@@ -165,7 +198,7 @@ namespace
 
   const char *editMessage(TBMessage &msg, const String &)
   {
-    awaitingMessage = true;
+    awaiting = Awaiting::Message;
     bot.sendMessage(msg, "📝 Send me the new message to scroll:");
     return nullptr;
   }
@@ -217,8 +250,48 @@ namespace
   const char *timeMinuteDown(TBMessage &msg, const String &) { draft.minute = (draft.minute == 0) ? 59 : draft.minute - 1; showTimeMenu(msg); return nullptr; }
   const char *timeTogglePm(TBMessage &msg, const String &) { draft.pm = !draft.pm; showTimeMenu(msg); return nullptr; }
 
+  const char *toggleSync(TBMessage &msg, const String &)
+  {
+    settings::setClockSync(!settings::get().clockSync);
+    showTimeMenu(msg);
+    return nullptr;
+  }
+
+  const char *toggleNight(TBMessage &msg, const String &)
+  {
+    settings::setNightEnabled(!settings::get().nightEnabled);
+    showMainMenu(msg, true);
+    return nullptr;
+  }
+
+  const char *openPlaceMenu(TBMessage &msg, const String &) { showPlaceMenu(msg); return nullptr; }
+
+  const char *editCity(TBMessage &msg, const String &)
+  {
+    awaiting = Awaiting::City;
+    bot.sendMessage(msg, "📍 Send me the city, for example: Tripoli, Lebanon");
+    return nullptr;
+  }
+
+  const char *chooseMethod(TBMessage &msg, const String &data)
+  {
+    const int id = data.substring(strlen(CB_METHOD_PREFIX)).toInt();
+    if (prayerMethodName(id))
+    {
+      settings::setPrayerMethod(id);
+      requestPrayerRefresh();
+    }
+    showPlaceMenu(msg);
+    return nullptr;
+  }
+
   const char *saveTime(TBMessage &msg, const String &)
   {
+    if (clockSyncWorking())
+    {
+      bot.sendMessage(msg, CLOCK_IS_AUTOMATIC);
+      return nullptr;
+    }
     int h24, m24;
     saveDraftAs24Hour(h24, m24);
     DateTime now = rtcNow();
@@ -257,6 +330,12 @@ namespace
       {CB_TIME_M_DN, false, timeMinuteDown},
       {CB_TIME_P_TOG, false, timeTogglePm},
       {CB_TIME_SAVE, false, saveTime},
+      {CB_SYNC_TOGGLE, false, toggleSync},
+
+      {CB_NIGHT_TOGGLE, false, toggleNight},
+      {CB_PLACE_MENU, false, openPlaceMenu},
+      {CB_CITY_EDIT, false, editCity},
+      {CB_METHOD_PREFIX, true, chooseMethod},
   };
 }
 
@@ -264,7 +343,7 @@ void showMainMenu(TBMessage &msg, bool edit)
 {
   const Settings cfg = settings::get();
 
-  InlineKeyboard kbd(BUFFER_MEDIUM);
+  InlineKeyboard kbd(BUFFER_BIG);
   kbd.addButton("📝 Msg", CB_EDIT_MSG, KeyboardButtonQuery);
   kbd.addButton("🔔 Ring", CB_RING, KeyboardButtonQuery);
   kbd.addRow();
@@ -278,7 +357,10 @@ void showMainMenu(TBMessage &msg, bool edit)
   kbd.addRow();
 
   kbd.addButton(cfg.prayerEnabled ? "🕋 Azan: ON" : "🕋 Azan: OFF", CB_AZAN_TOGGLE, KeyboardButtonQuery);
+  kbd.addButton(cfg.nightEnabled ? "🌙 Night: ON" : "🌙 Night: OFF", CB_NIGHT_TOGGLE, KeyboardButtonQuery);
   kbd.addRow();
+
+  kbd.addButton("📍 City", CB_PLACE_MENU, KeyboardButtonQuery);
 
   kbd.addButton("🌤 Weather", CB_WEATHER_REF, KeyboardButtonQuery);
   kbd.addButton("🔄 Refresh", CB_REFRESH, KeyboardButtonQuery);
@@ -291,6 +373,8 @@ void showMainMenu(TBMessage &msg, bool edit)
   status += "💬 *Msg:* \"" + scrolling.get() + "\"\n";
   status += "⏰ *Alarm:* " + almTime + (pm ? " PM" : " AM") + " (" + String(cfg.alarmEnabled ? "ON" : "OFF") + ")\n";
   status += "🕋 *Azan:* " + String(cfg.prayerEnabled ? "ON" : "OFF") + "\n";
+  status += "🌙 *Night:* " + formatTime24(cfg.nightStart) + "-" + formatTime24(cfg.nightEnd) + " (" + String(cfg.nightEnabled ? "ON" : "OFF") + ")\n";
+  status += "📍 *City:* " + String(cfg.city) + "\n";
   status += "🔊 *Volume:* " + String(cfg.volume) + "\n";
   status += "🌤 *Weather:* " + weatherTemp.get() + "\n";
   status += "🔧 *Firmware:* " + String(FIRMWARE_VERSION);
@@ -316,9 +400,9 @@ void runCallback(TBMessage &msg, const String &data)
   bot.endQuery(msg, answer ? answer : "Updated");
 }
 
-bool takeAwaitingMessage()
+Awaiting takeAwaiting()
 {
-  const bool was = awaitingMessage;
-  awaitingMessage = false;
+  const Awaiting was = awaiting;
+  awaiting = Awaiting::Nothing;
   return was;
 }

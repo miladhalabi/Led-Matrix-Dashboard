@@ -16,6 +16,16 @@ namespace settings
     const char *const KEY_MUSIC = "AlarmMusic";
     const char *const KEY_BRIGHTNESS = "br";
     const char *const KEY_MESSAGE = "LastMessge";
+    const char *const KEY_CLOCK_SYNC = "clockSync"; // "ON" / "OFF"
+    const char *const KEY_NIGHT_STATE = "nightState"; // "ON" / "OFF"
+    const char *const KEY_NIGHT_START = "nightStart";
+    const char *const KEY_NIGHT_END = "nightEnd";
+    const char *const KEY_NIGHT_BRIGHTNESS = "nightBr";
+    const char *const KEY_CITY = "city";
+    const char *const KEY_LATITUDE = "latitude";
+    const char *const KEY_LONGITUDE = "longitude";
+    const char *const KEY_UTC_OFFSET = "utcOffset";
+    const char *const KEY_METHOD = "prayMethod";
 
     Settings current;
     String message;
@@ -69,6 +79,18 @@ namespace settings
     current.music = constrain(prefs.getInt(KEY_MUSIC, 1), 0, 255);
     current.brightness = constrain(prefs.getInt(KEY_BRIGHTNESS, 4), 1, 8);
     message = prefs.getString(KEY_MESSAGE, "");
+
+    const Settings defaults;
+    current.clockSync = prefs.getString(KEY_CLOCK_SYNC, "ON") == "ON";
+    current.nightEnabled = prefs.getString(KEY_NIGHT_STATE, "OFF") == "ON";
+    current.nightStart = constrain(prefs.getInt(KEY_NIGHT_START, defaults.nightStart), 0, 1439);
+    current.nightEnd = constrain(prefs.getInt(KEY_NIGHT_END, defaults.nightEnd), 0, 1439);
+    current.nightBrightness = constrain(prefs.getInt(KEY_NIGHT_BRIGHTNESS, defaults.nightBrightness), 0, 8);
+    strlcpy(current.city, prefs.getString(KEY_CITY, defaults.city).c_str(), sizeof(current.city));
+    current.latitude = prefs.getFloat(KEY_LATITUDE, defaults.latitude);
+    current.longitude = prefs.getFloat(KEY_LONGITUDE, defaults.longitude);
+    current.utcOffset = prefs.getInt(KEY_UTC_OFFSET, defaults.utcOffset);
+    current.prayerMethod = constrain(prefs.getInt(KEY_METHOD, defaults.prayerMethod), 0, 99);
     prefs.end();
   }
 
@@ -120,6 +142,64 @@ namespace settings
     Guard guard;
     current.brightness = constrain(brightness, 1, 8);
     saveInt(KEY_BRIGHTNESS, current.brightness);
+  }
+
+  void setClockSync(bool enabled)
+  {
+    Guard guard;
+    current.clockSync = enabled;
+    saveFlag(KEY_CLOCK_SYNC, enabled);
+  }
+
+  void setNightEnabled(bool enabled)
+  {
+    Guard guard;
+    current.nightEnabled = enabled;
+    saveFlag(KEY_NIGHT_STATE, enabled);
+  }
+
+  void setNightHours(int startMinute, int endMinute, int brightness)
+  {
+    Guard guard;
+    current.nightStart = constrain(startMinute, 0, 1439);
+    current.nightEnd = constrain(endMinute, 0, 1439);
+    current.nightBrightness = constrain(brightness, 0, 8);
+    current.nightEnabled = true;
+    saveInt(KEY_NIGHT_START, current.nightStart);
+    saveInt(KEY_NIGHT_END, current.nightEnd);
+    saveInt(KEY_NIGHT_BRIGHTNESS, current.nightBrightness);
+    saveFlag(KEY_NIGHT_STATE, true);
+  }
+
+  void setLocation(const String &city, float latitude, float longitude)
+  {
+    Guard guard;
+    strlcpy(current.city, city.c_str(), sizeof(current.city));
+    current.latitude = constrain(latitude, -90.0f, 90.0f);
+    current.longitude = constrain(longitude, -180.0f, 180.0f);
+    current.utcOffset = UTC_OFFSET_UNKNOWN;
+    saveString(KEY_CITY, current.city);
+    saveInt(KEY_UTC_OFFSET, current.utcOffset);
+    prefs.begin(NAMESPACE, false);
+    prefs.putFloat(KEY_LATITUDE, current.latitude);
+    prefs.putFloat(KEY_LONGITUDE, current.longitude);
+    prefs.end();
+  }
+
+  void setUtcOffset(int32_t seconds)
+  {
+    Guard guard;
+    if (seconds == current.utcOffset)
+      return; // called every hour; do not wear out the flash
+    current.utcOffset = seconds;
+    saveInt(KEY_UTC_OFFSET, seconds);
+  }
+
+  void setPrayerMethod(int method)
+  {
+    Guard guard;
+    current.prayerMethod = constrain(method, 0, 99);
+    saveInt(KEY_METHOD, current.prayerMethod);
   }
 
   String lastMessage()

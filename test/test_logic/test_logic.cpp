@@ -2,6 +2,7 @@
 #include <unity.h>
 #include <encoder/knob.h>
 #include <prayerTime/azanSchedule.h>
+#include <nightMode/nightMode.h>
 
 // Pure-logic modules under test (see src/).
 int nat(int number);
@@ -16,6 +17,9 @@ bool parseSpriteData(const String &input, uint8_t *&output, uint8_t &frames, uin
 String firstWord(const String &text);
 bool isSha256(const String &text);
 String toHex(const uint8_t *bytes, size_t length);
+String urlEncode(const String &text);
+String formatTime24(int minuteOfDay);
+String formatDuration(int minutes);
 bool parseDate(String date, int &year, int &month, int &day);
 
 void setUp() {}
@@ -240,6 +244,72 @@ void test_azan_ignores_missing_times()
   TEST_ASSERT_FALSE(schedule.due(at(0, 0), missing, 5)); // used to count as midnight
 }
 
+void test_azan_does_not_repeat_when_the_clock_is_corrected()
+{
+  AzanSchedule schedule;
+  TEST_ASSERT_FALSE(schedule.due(at(12, 59), PRAYERS, 5));
+  TEST_ASSERT_TRUE(schedule.due(at(13, 0), PRAYERS, 5));
+  TEST_ASSERT_FALSE(schedule.due(at(12, 59), PRAYERS, 5)); // set back a few seconds
+  TEST_ASSERT_FALSE(schedule.due(at(13, 0), PRAYERS, 5));
+  TEST_ASSERT_FALSE(schedule.due(at(13, 1), PRAYERS, 5));
+}
+
+static void nextIs(int hour, int minute, int expectIndex, int expectLeft)
+{
+  int index = -1, left = -1;
+  TEST_ASSERT_TRUE(nextPrayer(hour * 60 + minute, PRAYERS, 5, index, left));
+  TEST_ASSERT_EQUAL(expectIndex, index);
+  TEST_ASSERT_EQUAL(expectLeft, left);
+}
+
+void test_nextPrayer()
+{
+  nextIs(0, 0, 0, 4 * 60 + 35);
+  nextIs(14, 20, 2, 80);
+  nextIs(13, 0, 1, 0);             // right now
+  nextIs(13, 1, 2, 2 * 60 + 39);
+  nextIs(20, 0, 0, 8 * 60 + 35);   // tomorrow's Fajr
+  const String missing[5] = {"", "null", "", "null", ""};
+  int index, left;
+  TEST_ASSERT_FALSE(nextPrayer(600, missing, 5, index, left));
+}
+
+void test_time_texts()
+{
+  TEST_ASSERT_EQUAL_STRING("00:05", formatTime24(5).c_str());
+  TEST_ASSERT_EQUAL_STRING("15:40", formatTime24(940).c_str());
+  TEST_ASSERT_EQUAL_STRING("45m", formatDuration(45).c_str());
+  TEST_ASSERT_EQUAL_STRING("1h 0m", formatDuration(60).c_str());
+  TEST_ASSERT_EQUAL_STRING("1h 20m", formatDuration(80).c_str());
+}
+
+// ---------------------------------------------------------------- night mode
+void test_inNight()
+{
+  TEST_ASSERT_TRUE(inNight(22 * 60, 22 * 60, 6 * 60)); // across midnight
+  TEST_ASSERT_TRUE(inNight(0, 22 * 60, 6 * 60));
+  TEST_ASSERT_FALSE(inNight(6 * 60, 22 * 60, 6 * 60));
+  TEST_ASSERT_FALSE(inNight(12 * 60, 22 * 60, 6 * 60));
+  TEST_ASSERT_TRUE(inNight(2 * 60, 60, 6 * 60)); // within one day
+  TEST_ASSERT_FALSE(inNight(23 * 60, 60, 6 * 60));
+}
+
+void test_parseNightHours()
+{
+  int start = -1, end = -1, level = 5;
+  TEST_ASSERT_TRUE(parseNightHours("22:00-06:30", start, end, level));
+  TEST_ASSERT_EQUAL(1320, start);
+  TEST_ASSERT_EQUAL(390, end);
+  TEST_ASSERT_EQUAL(5, level);
+  TEST_ASSERT_TRUE(parseNightHours("23:15 \xE2\x80\x93 7:00 2", start, end, level)); // a typographic dash
+  TEST_ASSERT_EQUAL(1395, start);
+  TEST_ASSERT_EQUAL(420, end);
+  TEST_ASSERT_EQUAL(2, level);
+  for (const char *bad : {"", "22:00", "22:00-22:00", "22-06", "10:00pm-6:00am", "22:00-06:00 9", "22:00-06:00 1 2", "25:00-06:00"})
+    TEST_ASSERT_FALSE_MESSAGE(parseNightHours(bad, start, end, level), bad);
+  TEST_ASSERT_EQUAL(1395, start); // left alone
+}
+
 // ---------------------------------------------------------------- knob
 void test_knob_keeps_a_value_that_is_not_turned()
 {
@@ -286,6 +356,13 @@ void test_toHex()
   TEST_ASSERT_EQUAL_STRING("", toHex(bytes, 0).c_str());
 }
 
+void test_urlEncode()
+{
+  TEST_ASSERT_EQUAL_STRING("New%20York", urlEncode("New York").c_str());
+  TEST_ASSERT_EQUAL_STRING("a%26b%3dc", urlEncode("a&b=c").c_str());
+  TEST_ASSERT_EQUAL_STRING("%c3%a9", urlEncode("\xC3\xA9").c_str());
+}
+
 int main(int, char **)
 {
   UNITY_BEGIN();
@@ -307,10 +384,16 @@ int main(int, char **)
   RUN_TEST(test_azan_is_not_missed_after_a_short_gap);
   RUN_TEST(test_azan_does_not_catch_up_when_the_clock_is_changed);
   RUN_TEST(test_azan_ignores_missing_times);
+  RUN_TEST(test_azan_does_not_repeat_when_the_clock_is_corrected);
+  RUN_TEST(test_nextPrayer);
+  RUN_TEST(test_time_texts);
+  RUN_TEST(test_inNight);
+  RUN_TEST(test_parseNightHours);
   RUN_TEST(test_knob_keeps_a_value_that_is_not_turned);
   RUN_TEST(test_knob_turns_and_stops_at_the_ends);
   RUN_TEST(test_firstWord);
   RUN_TEST(test_isSha256);
   RUN_TEST(test_toHex);
+  RUN_TEST(test_urlEncode);
   return UNITY_END();
 }

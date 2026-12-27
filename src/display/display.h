@@ -13,5 +13,8 @@ extern uint8_t rainGlyph[];
 extern uint8_t moonGlyph[];
 void handleDisplayTask(void *parameter);
 
+// Sets the matrix to the day or night brightness. Display task only. `force` also undoes a preview.
+void applyBrightness(bool force = false);
+
 
 #endif

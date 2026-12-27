@@ -3,11 +3,19 @@
 
 #include <Arduino.h>   // Include Arduino core header to use the String class
 
-void isPrayTime(void *parameter);
-bool prayerTimeFetch(int year, int month, int day);
+const int PRAYER_COUNT = 5;
+extern const char *const PRAYER_NAMES[PRAYER_COUNT]; // Fajr, Dhuhr, Asr, Maghrib, Isha
 
-extern String prayTimeArray[5];
-extern bool fetchingAPI;
+struct PrayerTimes
+{
+  String at[PRAYER_COUNT]; // "04:35"; empty while unknown
+};
+
+PrayerTimes prayerTimes();   // a copy of today's times, safe from any task
+void requestPrayerRefresh(); // download prayer times and weather again, after the city or method changed
+
+void isPrayTime(void *parameter);
+
 extern bool AzanNow;
 
 #endif

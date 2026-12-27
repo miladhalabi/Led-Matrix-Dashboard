@@ -16,9 +16,29 @@ bool prayerTimesValid(const String times[], int count)
   return true;
 }
 
+bool nextPrayer(int minuteOfDay, const String times[], int count, int &index, int &minutesLeft)
+{
+  bool found = false;
+  for (int i = 0; i < count; i++)
+  {
+    int hour, minute;
+    if (!parseTime24(times[i], hour, minute))
+      continue;
+    const int left = (hour * 60 + minute - minuteOfDay + (int)MINUTES_PER_DAY) % (int)MINUTES_PER_DAY;
+    if (!found || left < minutesLeft)
+    {
+      found = true;
+      index = i;
+      minutesLeft = left;
+    }
+  }
+  return found;
+}
+
 bool AzanSchedule::due(uint32_t minuteNow, const String times[], int count)
 {
-  if (minuteNow == lastMinute_)
+  // The same minute again, or set back a little (a clock correction): these minutes were looked at already
+  if (minuteNow <= lastMinute_ && lastMinute_ - minuteNow <= MAX_CATCH_UP_MINUTES)
     return false;
 
   const bool catchUp = minuteNow > lastMinute_ && minuteNow - lastMinute_ <= MAX_CATCH_UP_MINUTES;

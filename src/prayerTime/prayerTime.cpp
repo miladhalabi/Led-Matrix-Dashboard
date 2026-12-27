@@ -1,135 +1,170 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
-#include <time/time.h>
 #include <flashUtils/flashUtils.h>
 #include <weather/weather.h>
 #include <settings/settings.h>
+#include <shared/network_turn.h>
 #include <rtcClock/rtcClock.h>
+#include <rtcClock/clockSync.h>
 #include "azanSchedule.h"
+#include "prayerTime.h"
 
-const int prayTimeArrayLen = 5;
-String prayTimeArray[prayTimeArrayLen];
+const char *const PRAYER_NAMES[PRAYER_COUNT] = {"Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"};
 bool AzanNow = false;
-bool fetchingAPI = false;
-
-bool prayerTimeFetch(int year, int month, int day)
-{
-  bool success = false;
-  fetchingAPI = true;
-  vTaskDelay(10 / portTICK_PERIOD_MS);
-  // Use http instead of https to save RAM (SSL overhead)
-  String serverName = "http://api.aladhan.com/v1/timingsByCity/" + String(day) + "-" + String(month) + "-" + String(year) + "?city=Damascus&country=Syria&method=8";
-
-  if (WiFi.status() == WL_CONNECTED)
-  {
-    HTTPClient http;
-    http.begin(serverName.c_str());
-    http.setConnectTimeout(5000);
-    http.setTimeout(5000);
-
-    // Perform the HTTP GET request
-    int httpResponseCode = http.GET();
-    
-    Serial.print("Prayer HTTP Code: ");
-    Serial.println(httpResponseCode);
-    Serial.print("Free Heap before parse: ");
-    Serial.println(ESP.getFreeHeap());
-
-    // Error replies have a body too, so only a 200 may replace the saved times
-    if (httpResponseCode == HTTP_CODE_OK)
-    {
-      String payload = http.getString();
-      Serial.println("Prayer Payload: " + payload);
-      
-      DynamicJsonDocument doc(4096);
-      DeserializationError error = deserializeJson(doc, payload);
-      
-      if (!error) {
-        // Fajr, Dhuhr, Asr, Maghrib, Isha. A missing one reads as "null", which is not valid.
-        JsonVariant timings = doc["data"]["timings"];
-        const String times[prayTimeArrayLen] = {timings["Fajr"], timings["Dhuhr"], timings["Asr"], timings["Maghrib"], timings["Isha"]};
-
-        if (prayerTimesValid(times, prayTimeArrayLen)) {
-          for (int i = 0; i < prayTimeArrayLen; i++)
-            prayTimeArray[i] = times[i];
-          storeStringArray("prayTimeArray", prayTimeArray, prayTimeArrayLen);
-
-          Serial.println("Prayer times fetched successfully.");
-          success = true;
-        } else {
-          Serial.println("Prayer reply has no valid times, keeping the saved ones.");
-        }
-      } else {
-        Serial.print("Prayer deserializeJson() failed: ");
-        Serial.println(error.c_str());
-      }
-    }
-    else
-    {
-      Serial.print("Error code: ");
-      Serial.println(httpResponseCode);
-    }
-    
-    // End the HTTP connection
-    http.end();
-  }
-  else
-  {
-    Serial.println("WiFi Disconnected");
-  }
-
-  fetchingAPI = false;
-  return success;
-}
 
 namespace
 {
-  const unsigned long FIRST_FETCH_RETRY_MS = 30000; // nothing fetched since boot
-  const unsigned long FETCH_RETRY_MS = 300000;
-}
+  // After a failed download: try again soon for a while, then less often (a longer outage)
+  const unsigned long RETRY_SOON_MS = 30000;
+  const unsigned long RETRY_LATER_MS = 300000;
+  const int SOON_RETRIES = 10;
 
-// Triggers the azan, and refreshes the prayer times and the weather once an hour.
-void isPrayTime(void *parameter)
-{
-  // The times saved last time, so the azan also works before (or without) an internet connection
-  loadStringArray("prayTimeArray", prayTimeArray, prayTimeArrayLen);
+  PrayerTimes current; // written only by the prayer task, under the lock
+  SemaphoreHandle_t currentLock = xSemaphoreCreateMutex();
+  volatile bool refreshRequested = false;
 
-  AzanSchedule schedule;
-  bool fetched = false;
-  uint32_t fetchedHour = 0;
-  bool tried = false;
-  unsigned long lastTry = 0;
-
-  for (;;)
+  // Decides when to download something: once per period (an hour, a day), and again later if it failed.
+  class Download
   {
-    const uint32_t minuteNow = rtcNow().unixtime() / 60;
-
-    // Before the download below, which can take many seconds. Ask even when the azan is off, so that
-    // turning it on does not play one that has just passed.
-    if (schedule.due(minuteNow, prayTimeArray, prayTimeArrayLen) && settings::get().prayerEnabled)
-      AzanNow = true;
-
-    const uint32_t hourNow = minuteNow / 60;
-    const bool fetchDue = !fetched || hourNow != fetchedHour;
-    const bool mayTry = !tried || millis() - lastTry >= (fetched ? FETCH_RETRY_MS : FIRST_FETCH_RETRY_MS);
-    if (fetchDue && mayTry && WiFi.status() == WL_CONNECTED)
+  public:
+    bool due(uint32_t period) const
     {
-      const DateTime today = rtcNow();
-      const bool pSuccess = prayerTimeFetch(today.year(), today.month(), today.day());
-      const bool wSuccess = fetchWeather();
-      tried = true;
-      lastTry = millis();
-      if (pSuccess && wSuccess)
+      if (done_ && period == period_)
+        return false;
+      return failures_ == 0 || millis() - lastTry_ >= (failures_ <= SOON_RETRIES ? RETRY_SOON_MS : RETRY_LATER_MS);
+    }
+    void finished(bool success, uint32_t period)
+    {
+      lastTry_ = millis();
+      if (!success)
       {
-        fetched = true;
-        fetchedHour = hourNow;
+        failures_++;
       }
       else
       {
-        Serial.println("Internet fetch failed, will retry.");
+        failures_ = 0;
+        done_ = true;
+        period_ = period;
       }
+    }
+
+  private:
+    bool done_ = false;
+    int failures_ = 0; // in a row
+    uint32_t period_ = 0;
+    unsigned long lastTry_ = 0;
+  };
+
+  void setPrayerTimes(const PrayerTimes &times)
+  {
+    xSemaphoreTake(currentLock, portMAX_DELAY);
+    current = times;
+    xSemaphoreGive(currentLock);
+  }
+
+  bool fetchPrayerTimes(const DateTime &day)
+  {
+    const Settings cfg = settings::get();
+    char url[160];
+    snprintf(url, sizeof(url), "https://api.aladhan.com/v1/timings/%02d-%02d-%d?latitude=%.4f&longitude=%.4f&method=%d",
+             day.day(), day.month(), day.year(), cfg.latitude, cfg.longitude, cfg.prayerMethod);
+
+    String payload;
+    {
+      NetworkTurn turn;
+      WiFiClientSecure secure; // the API no longer answers without encryption
+      secure.setInsecure();
+      secure.setHandshakeTimeout(10); // seconds
+      HTTPClient http;
+      http.begin(secure, url);
+      http.setConnectTimeout(5000);
+      http.setTimeout(5000);
+      const int code = http.GET();
+      Serial.printf("Prayer HTTP Code: %d, free heap %u\n", code, (unsigned)ESP.getFreeHeap());
+      if (code == HTTP_CODE_OK) // error replies have a body too
+        payload = http.getString();
+      http.end();
+    }
+    if (payload.length() == 0)
+      return false;
+
+    StaticJsonDocument<256> filter; // keep only the five times
+    for (const char *name : PRAYER_NAMES)
+      filter["data"]["timings"][name] = true;
+    DynamicJsonDocument doc(1024);
+    const DeserializationError error = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
+    if (error)
+    {
+      Serial.printf("Prayer reply not understood: %s\n", error.c_str());
+      return false;
+    }
+
+    PrayerTimes times;
+    for (int i = 0; i < PRAYER_COUNT; i++)
+      times.at[i] = doc["data"]["timings"][PRAYER_NAMES[i]] | "";
+    if (!prayerTimesValid(times.at, PRAYER_COUNT))
+    {
+      Serial.println("Prayer reply has no valid times, keeping the saved ones.");
+      return false;
+    }
+    setPrayerTimes(times);
+    storeStringArray("prayTimeArray", times.at, PRAYER_COUNT);
+    Serial.println("Prayer times updated.");
+    return true;
+  }
+}
+
+PrayerTimes prayerTimes()
+{
+  xSemaphoreTake(currentLock, portMAX_DELAY);
+  PrayerTimes copy = current;
+  xSemaphoreGive(currentLock);
+  return copy;
+}
+
+void requestPrayerRefresh() { refreshRequested = true; }
+
+// Triggers the azan, and keeps the clock, the weather and the prayer times up to date.
+void isPrayTime(void *parameter)
+{
+  // The times saved last time, so the azan also works before (or without) an internet connection
+  PrayerTimes saved;
+  loadStringArray("prayTimeArray", saved.at, PRAYER_COUNT);
+  setPrayerTimes(saved);
+
+  AzanSchedule schedule;
+  Download weather, prayers;
+
+  for (;;)
+  {
+    clockSyncUpdate();
+    const uint32_t minuteNow = rtcNow().unixtime() / 60;
+
+    // Before the downloads below, which can take many seconds. Ask even when the azan is off, so that
+    // turning it on does not play one that has just passed.
+    if (schedule.due(minuteNow, current.at, PRAYER_COUNT) && settings::get().prayerEnabled)
+      AzanNow = true;
+
+    if (refreshRequested)
+    {
+      refreshRequested = false; // before the downloads: a change made during them asks again
+      weather = Download();
+      prayers = Download();
+    }
+
+    if (WiFi.status() == WL_CONNECTED)
+    {
+      // One download per pass. The weather goes first: it brings the time zone, which the clock needs
+      // to know today's date.
+      const uint32_t hour = minuteNow / 60;
+      const uint32_t day = hour / 24;
+      if (weather.due(hour))
+        weather.finished(fetchWeather(), hour);
+      else if (prayers.due(day))
+        prayers.finished(fetchPrayerTimes(rtcNow()), day);
     }
 
     vTaskDelay(500 / portTICK_PERIOD_MS);

@@ -14,6 +14,7 @@
 #include <time/time.h>
 #include <prayerTime/prayerTime.h>
 #include <rtcClock/rtcClock.h>
+#include <rtcClock/clockSync.h>
 #include <health/health.h>
 
 bool ledState = LOW;
@@ -43,7 +44,7 @@ static const TaskSpec TASKS[] = {
     {handleTimeTask, "Time", 8192, 1, true},
     {alarmRing, "AlarmRing", 4096, 1, false},
     {handleBotTask, "Bot", 20000, 0, false},
-    {isPrayTime, "Prayer", 8192, 0, false},
+    {isPrayTime, "Prayer", 12288, 0, false},
     {healthTask, "Health", 4096, 0, false},
 };
 
@@ -108,17 +109,8 @@ void setup()
 
   scrolling.set(settings::lastMessage());
 
-  // loadStringArray("prayTimeArray", prayTimeArray, 5);
-
-#ifdef ESP32
   client.setInsecure();
-#endif
-#ifdef ESP8266
-  configTime(0, 0, "pool.ntp.org");
-  client.setInsecure();
-#elif defined(ESP32)
-  configTime(0, 0, "pool.ntp.org");
-#endif
+  clockSyncBegin();
 
   esp_task_wdt_init(WATCHDOG_TIMEOUT, true); // Enable panic so ESP32 restarts
   esp_task_wdt_add(NULL);                    // Add the main loop task to the watchdog

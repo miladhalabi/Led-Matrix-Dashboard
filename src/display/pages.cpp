@@ -3,6 +3,10 @@
 #include <time/time.h>
 #include <telegram/telegram.h>
 #include <parsers/parsers.h>
+#include <formaters/formaters.h>
+#include <prayerTime/azanSchedule.h>
+#include <prayerTime/prayerTime.h>
+#include <rtcClock/rtcClock.h>
 #include <wifi/wifi.h>
 #include "display.h"
 #include "pages.h"
@@ -20,6 +24,7 @@ namespace
   // lives in buffers of our own (a temporary String would be gone by then).
   char messageText[512];
   char dateText[128];
+  char prayerText[48];
   char setupText[96];
 
   const char *hold(char *buffer, size_t size, const String &text)
@@ -85,6 +90,22 @@ const uint8_t PROGMEM heart[F_HEART * W_HEART] =
     myDisplay.displayScroll(hold(dateText, sizeof(dateText), dateNow.get()), PA_CENTER, PA_SCROLL_LEFT, 50);
   }
 
+  bool prayerTimesKnown() { return prayerTimesValid(prayerTimes().at, PRAYER_COUNT); }
+
+  // "Asr 15:40 in 1h 20m"
+  void showPrayerPage()
+  {
+    const PrayerTimes times = prayerTimes();
+    const DateTime now = rtcNow();
+    const int minuteOfDay = now.hour() * 60 + now.minute();
+    int index = 0, left = 0;
+    if (!nextPrayer(minuteOfDay, times.at, PRAYER_COUNT, index, left))
+      return;
+    const String text = String(PRAYER_NAMES[index]) + " " + formatTime24((minuteOfDay + left) % 1440) +
+                        (left == 0 ? String(" now") : " in " + formatDuration(left));
+    myDisplay.displayScroll(hold(prayerText, sizeof(prayerText), text), PA_CENTER, PA_SCROLL_LEFT, 50);
+  }
+
   // Until WiFi is configured the matrix tells you how to reach the setup page.
   bool needsSetup() { return waitingForFirstSetup(); }
 
@@ -97,6 +118,7 @@ const uint8_t PROGMEM heart[F_HEART * W_HEART] =
   const Page PAGES[] = {
       {"setup", needsSetup, showSetupPage},
       {"message", always, showMessagePage},
+      {"prayer", prayerTimesKnown, showPrayerPage},
       {"date", always, showDatePage},
   };
 

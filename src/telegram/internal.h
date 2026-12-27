@@ -15,11 +15,20 @@ bool isOwner(const TBMessage &msg);
 // Returns false when `text` is not a command, so the caller can treat it as a message to scroll.
 bool runTextCommand(TBMessage &msg, const String &text);
 void setScrollMessage(const String &text);
+void changeCity(TBMessage &msg, const String &city); // looks the city up, saves it and replies
+extern const char *const CLOCK_IS_AUTOMATIC;        // why the clock cannot be set by hand right now
 
 // menus.cpp - inline keyboards and their button callbacks.
 void showMainMenu(TBMessage &msg, bool edit = false);
 void runCallback(TBMessage &msg, const String &data);
-bool takeAwaitingMessage(); // true once after the user pressed the "Msg" button
+
+enum class Awaiting
+{
+  Nothing,
+  Message, // the "Msg" button was pressed
+  City,    // the "Change city" button was pressed
+};
+Awaiting takeAwaiting(); // what the next text is for, once
 
 // ota.cpp - firmware update from a .bin sent to the bot.
 void rememberFirmware(const String &filePath);

@@ -2,21 +2,24 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
-#include <prayerTime/prayerTime.h>
+#include <settings/settings.h>
+#include <shared/network_turn.h>
 
 SharedString weatherTemp("--");
 SharedString weatherGlyph;
 
 bool fetchWeather() {
     bool success = false;
-    if (WiFi.status() == WL_CONNECTED && !fetchingAPI) {
-        fetchingAPI = true;
+    if (WiFi.status() == WL_CONNECTED) {
+        NetworkTurn turn;
         HTTPClient http;
-        
-        // Damascus: lat=33.5138, lon=36.2765
-        // Using http instead of https to save RAM
-        String url = "http://api.open-meteo.com/v1/forecast?latitude=33.5138&longitude=36.2765&current=temperature_2m,weather_code,is_day";
-        
+        const Settings place = settings::get();
+
+        // Using http instead of https to save RAM. timezone=auto adds the local UTC offset to the reply.
+        char url[192];
+        snprintf(url, sizeof(url), "http://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,is_day&timezone=auto",
+                 place.latitude, place.longitude);
+
         http.begin(url);
         http.setConnectTimeout(5000);
         http.setTimeout(5000);
@@ -27,14 +30,19 @@ bool fetchWeather() {
         Serial.print("Free Heap before parse: ");
         Serial.println(ESP.getFreeHeap());
 
-        if (httpResponseCode > 0) {
+        if (httpResponseCode == HTTP_CODE_OK) {
             String payload = http.getString();
             Serial.println("Weather Payload: " + payload);
             
             DynamicJsonDocument doc(4096);
             DeserializationError error = deserializeJson(doc, payload);
             
-            if (!error) {
+            const Settings now = settings::get();
+            if (now.latitude != place.latitude || now.longitude != place.longitude) {
+                Serial.println("The city changed meanwhile, ignoring this weather.");
+            } else if (!error && doc["current"]["temperature_2m"].is<float>()) {
+                if (doc["utc_offset_seconds"].is<int>())
+                    settings::setUtcOffset(doc["utc_offset_seconds"]);
                 float temp = doc["current"]["temperature_2m"];
                 int code = doc["current"]["weather_code"];
                 int isDay = doc["current"]["is_day"];
@@ -70,7 +78,6 @@ bool fetchWeather() {
             Serial.println(httpResponseCode);
         }
         http.end();
-        fetchingAPI = false;
     }
     return success;
 }

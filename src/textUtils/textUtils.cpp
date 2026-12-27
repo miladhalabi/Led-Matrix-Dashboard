@@ -34,3 +34,17 @@ String toHex(const uint8_t *bytes, size_t length)
   }
   return hex;
 }
+
+String urlEncode(const String &text)
+{
+  String out;
+  for (unsigned int i = 0; i < text.length(); i++)
+  {
+    const uint8_t c = (uint8_t)text[i];
+    if (c < 128 && (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~'))
+      out += (char)c;
+    else
+      out += "%" + toHex(&c, 1);
+  }
+  return out;
+}
