@@ -1,6 +1,6 @@
 # Plan: control the clock from Big Matrix
 
-Written on 2026-12-27, from the code of both projects. **Steps 1 to 3 are done, and step 4 except for a try with the real AI.** The others are not started.
+Written on 2026-12-27, from the code of both projects. **Steps 1 to 3 are done, step 4 except for a try with the real AI, and sharing a clock (step 5).** The others are not started.
 
 ## Goal
 
@@ -154,7 +154,20 @@ answers the real models gave before. Whether a model corrects itself well from a
 
 ### Step 5: invites (Big Matrix)
 
-A link to share a clock with somebody else's account, a link to join the server, or both. **To decide first.**
+**Sharing a clock is done.** The owner makes a link on the clock's page, and whoever opens it first can use the clock from
+their own account. The link works once, for 7 days. `server/share.ts` and `web/m3/share.js` hold it.
+
+| | Owner | Guest, everything | Guest, only messages |
+|---|---|---|---|
+| Live matrix, messages, animations | yes | yes | yes |
+| Alarm, prayer times, night mode, sounds | yes | yes | no, and the server does not send them the settings, which name the city |
+| Rename, share, remove the clock | yes | no | no |
+
+- The owner can change or end the access of a guest at any time, also while their page is open. A guest can leave.
+- When a clock is removed and added by somebody else, its guests and open links are gone.
+
+**Not started:** a link to join the server, so that only invited people can make an account. It matters once the server can
+be reached from the internet, and more so with a paid AI key.
 
 ### Step 6: Android app (Big Matrix)
 
