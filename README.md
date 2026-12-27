@@ -9,6 +9,7 @@ A professional, feature-rich IoT dashboard built on ESP32 that integrates Time, 
 *   **Dynamic Display**: Rotates between Time, Date (with Weather), the next prayer ("Asr 15:40 in 1h 20m"), and custom Telegram messages.
 *   **Interactive Telegram Control**: Full "Control Panel" via Telegram Inline Keyboards. No need to type commands—just tap buttons!
 *   **Live Weather Integration**: Real-time temperature and weather glyphs (☀️, ☁️, 🌧️, 🌙) for your city (Open-Meteo API).
+*   **Arabic Messages**: Joined letters, right-to-left, scrolling the way Arabic is read. Numbers and English words inside the text stay readable.
 *   **Automatic Clock**: Sets itself from the internet, in your city's time zone, daylight saving included.
 *   **Night Mode**: Dims the matrix between the hours you choose.
 *   **Automated Prayer Times (Azan)**: Fetches daily timings for your city via Aladhan API, with a choice of calculation methods and automatic audio support (Athan) using a DFPlayer Mini.
@@ -109,7 +110,7 @@ The blue LED on the board shows the state: rapid blinks = setup mode, normal bli
 
 ### Telegram Dashboard
 Send `/start` to your bot to open the **Live Dashboard**.
-*   **📝 Msg**: Send a text message to scroll it on the matrix.
+*   **📝 Msg**: Send a text message to scroll it on the matrix, in English or Arabic. Vowel marks (tashkeel) and emoji are left out.
 *   **🔔 Ring**: Test the alarm speaker.
 *   **🕒 Time**: Interactive menu to set system time.
 *   **🔊 Vol**: Quick volume presets.
@@ -187,6 +188,7 @@ Tagged releases (`v*`) on GitHub publish `firmware.bin` together with its `firmw
 | `src/encoder/` | The local menu. |
 | `src/health/` | Memory and stack logging, safe restarts, firmware rollback confirmation. |
 | `src/wifi/` | WiFi portal and the Telegram fields in it. |
+| `src/arabic/` | Arabic text: joining, direction and the 8-pixel font. |
 | `src/shared/`, `src/textUtils/` | Small helpers. |
 | `test/` | Unit tests that run on the PC. |
 

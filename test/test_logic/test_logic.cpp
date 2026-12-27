@@ -3,6 +3,8 @@
 #include <encoder/knob.h>
 #include <prayerTime/azanSchedule.h>
 #include <nightMode/nightMode.h>
+#include <arabic/arabicBanner.h>
+#include <arabic/arabicFont.h>
 
 // Pure-logic modules under test (see src/).
 int nat(int number);
@@ -363,6 +365,105 @@ void test_urlEncode()
   TEST_ASSERT_EQUAL_STRING("%c3%a9", urlEncode("\xC3\xA9").c_str());
 }
 
+// ---------------------------------------------------------------- Arabic
+// The layout as text, from left to right: letters by their last two hex digits and form (i, f, b, m =
+// isolated, final, initial (beginning), medial), everything else as it is.
+static std::string layout(const char *text, bool expectRightToLeft)
+{
+  bool rightToLeft = !expectRightToLeft;
+  std::string out;
+  for (const VisualChar &c : layoutText(text, rightToLeft))
+  {
+    char buffer[8];
+    if (c.code < 128)
+      snprintf(buffer, sizeof(buffer), "%c", (char)c.code);
+    else
+      snprintf(buffer, sizeof(buffer), "%02X%c", c.code & 0xFF, "ifbm"[c.form]);
+    out += buffer;
+  }
+  TEST_ASSERT_EQUAL(expectRightToLeft, rightToLeft);
+  return out;
+}
+
+void test_hasArabic()
+{
+  TEST_ASSERT_TRUE(hasArabic("مرحبا"));
+  TEST_ASSERT_TRUE(hasArabic("ok ٣"));
+  TEST_ASSERT_FALSE(hasArabic("hello"));
+  TEST_ASSERT_FALSE(hasArabic("caf\xC3\xA9 \xF0\x9F\x98\x80"));
+  TEST_ASSERT_FALSE(hasArabic("\xD9")); // cut off in the middle of a letter
+  TEST_ASSERT_FALSE(hasArabic(""));
+}
+
+void test_arabic_letters_join()
+{
+  TEST_ASSERT_EQUAL_STRING("28f28m28b", layout("ببب", true).c_str());
+  TEST_ASSERT_EQUAL_STRING("28i27f28b", layout("باب", true).c_str()); // alef does not join to the next letter
+  TEST_ASSERT_EQUAL_STRING("28i 28i", layout("ب ب", true).c_str());
+  TEST_ASSERT_EQUAL_STRING("28f28b", layout("بَبُ", true).c_str());      // vowel marks are left out
+  TEST_ASSERT_EQUAL_STRING("FBi", layout("لا", true).c_str());        // lam-alef is one letter
+  TEST_ASSERT_EQUAL_STRING("45iFBf33b", layout("سلام", true).c_str());
+}
+
+void test_arabic_keeps_numbers_and_latin_readable()
+{
+  TEST_ASSERT_EQUAL_STRING("4:30 28f28b", layout("بب 4:30", true).c_str());
+  TEST_ASSERT_EQUAL_STRING("28i Zoom 2 28i", layout("ب Zoom 2 ب", true).c_str());
+  TEST_ASSERT_EQUAL_STRING("Hi 28f2Ab!", layout("Hi تب!", false).c_str());
+  TEST_ASSERT_EQUAL_STRING("(28i) 28i", layout("ب (ب)", true).c_str()); // brackets still open and close
+  TEST_ASSERT_EQUAL_STRING("Hi (26) 28f2Ab!", layout("Hi تب (26)!", false).c_str()); // and stay together
+}
+
+void test_every_arabic_letter_can_be_drawn()
+{
+  for (int c = 0x0621; c <= 0x064A; c++)
+  {
+    if (c >= 0x063B && c <= 0x063F)
+      continue; // not used in Arabic
+    // alone, and between two letters that join to it
+    char letter[3] = {(char)(0xC0 | (c >> 6)), (char)(0x80 | (c & 0x3F)), 0};
+    const String alone = letter;
+    const String text = alone + " " + "ب" + alone + "ب";
+    bool rightToLeft;
+    for (const VisualChar &v : layoutText(text, rightToLeft))
+    {
+      std::vector<uint8_t> columns;
+      if (v.code != ' ')
+        TEST_ASSERT_TRUE_MESSAGE(drawArabicLetter(v, columns) && columns.size() > 0, letter);
+    }
+  }
+}
+
+void test_joined_letters_touch_on_the_line()
+{
+  const uint8_t LINE = 1 << 5;
+  bool rightToLeft;
+  const std::vector<VisualChar> word = layoutText("بتثجحخسشصضطظعغفقكلمنهيئبا", rightToLeft);
+  for (size_t i = 0; i + 1 < word.size(); i++)
+  {
+    TEST_ASSERT_TRUE(areJoined(word[i], word[i + 1]));
+    std::vector<uint8_t> left, right;
+    TEST_ASSERT_TRUE(drawArabicLetter(word[i], left) && drawArabicLetter(word[i + 1], right));
+    TEST_ASSERT_TRUE(left.back() & LINE);
+    TEST_ASSERT_TRUE(right.front() & LINE);
+  }
+}
+
+void test_banner_direction()
+{
+  Banner banner;
+  banner.columns = {1, 2, 3};
+  banner.rightToLeft = true; // comes in on the left, its right end first
+  TEST_ASSERT_EQUAL(3, banner.at(1, 0, 32));
+  TEST_ASSERT_EQUAL(1, banner.at(3, 0, 32));
+  TEST_ASSERT_EQUAL(3, banner.at(3, 2, 32));
+  banner.rightToLeft = false; // comes in on the right, its left end first
+  TEST_ASSERT_EQUAL(1, banner.at(1, 31, 32));
+  TEST_ASSERT_EQUAL(3, banner.at(3, 31, 32));
+  for (int x = 0; x < 32; x++)
+    TEST_ASSERT_EQUAL(0, banner.at(banner.steps(32), x, 32)); // gone at the end
+}
+
 int main(int, char **)
 {
   UNITY_BEGIN();
@@ -395,5 +496,11 @@ int main(int, char **)
   RUN_TEST(test_isSha256);
   RUN_TEST(test_toHex);
   RUN_TEST(test_urlEncode);
+  RUN_TEST(test_hasArabic);
+  RUN_TEST(test_arabic_letters_join);
+  RUN_TEST(test_arabic_keeps_numbers_and_latin_readable);
+  RUN_TEST(test_every_arabic_letter_can_be_drawn);
+  RUN_TEST(test_joined_letters_touch_on_the_line);
+  RUN_TEST(test_banner_direction);
   return UNITY_END();
 }

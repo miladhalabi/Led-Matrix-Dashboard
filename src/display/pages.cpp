@@ -8,6 +8,8 @@
 #include <prayerTime/prayerTime.h>
 #include <rtcClock/rtcClock.h>
 #include <wifi/wifi.h>
+#include <arabic/arabicText.h>
+#include "arabicScroll.h"
 #include "display.h"
 #include "pages.h"
 
@@ -77,6 +79,10 @@ const uint8_t PROGMEM heart[F_HEART * W_HEART] =
     {
       myDisplay.displayText("", PA_CENTER, 50, PAUSE_TIME, PA_SPRITE, PA_SPRITE);
       myDisplay.setSpriteData(customAnim, customWidth, customFrames, customAnim, customWidth, customFrames);
+    }
+    else if (hasArabic(message))
+    {
+      startArabicScroll(message);
     }
     else
     {

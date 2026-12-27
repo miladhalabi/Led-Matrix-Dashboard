@@ -8,6 +8,7 @@
 #include <nightMode/nightMode.h>
 #include <rtcClock/rtcClock.h>
 #include <settings/settings.h>
+#include "arabicScroll.h"
 #include "display.h"
 #include "pages.h"
 
@@ -51,6 +52,12 @@ void applyBrightness(bool force)
   applied = level;
 }
 
+// Moves whatever is on the matrix. True when it has finished.
+static bool animationDone()
+{
+  return arabicScrolling() ? arabicScrollStep() : myDisplay.displayAnimate();
+}
+
 void handleDisplayTask(void *parameter)
 {
   for (;;)
@@ -59,7 +66,7 @@ void handleDisplayTask(void *parameter)
 
     // If OTA update is in progress, show the OTA status text instead of normal display
     if (isOTAUpdating) {
-      if (myDisplay.displayAnimate()) {
+      if (animationDone()) {
         strlcpy(otaText, otaProgressText.get().c_str(), sizeof(otaText));
         myDisplay.displayScroll(otaText, PA_CENTER, PA_SCROLL_LEFT, 50);
       }
@@ -78,7 +85,7 @@ void handleDisplayTask(void *parameter)
 
     if (millis() - lastPageTime >= PAGE_INTERVAL_MS)
     {
-      if (myDisplay.displayAnimate())
+      if (animationDone())
       {
         showNextPage();
         delay(100);
@@ -89,7 +96,7 @@ void handleDisplayTask(void *parameter)
     else
     {
       delay(5);
-      if (myDisplay.displayAnimate())
+      if (animationDone())
       {
         strlcpy(clockText, timeNow.get().c_str(), sizeof(clockText));
         myDisplay.displayText(clockText, PA_CENTER, myDisplay.getSpeed(), 10000, PA_SCROLL_DOWN, PA_SCROLL_DOWN);

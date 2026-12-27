@@ -48,6 +48,15 @@ The city search (Open-Meteo geocoding) turns a name into coordinates, and those 
 
 The Aladhan API only answers over HTTPS. The other two are used over plain HTTP to save memory.
 
+## Arabic text
+
+The LED library only knows left-to-right text, so a message with Arabic in it takes its own path:
+
+1. `arabicText` reads the UTF-8, picks the form of each letter from its neighbours, and puts the right-to-left parts in display order (the Unicode bidirectional algorithm, without embeddings).
+2. `arabicFont` holds the letters as drawings made of `#`. To change a letter, edit its drawing; joined sides must reach the edge on row 5, which a unit test checks. Dots are added from a list, so letters like ب ت ث share one drawing.
+3. `arabicBanner` turns the message into one long row of columns. Latin letters come from the LED library's font.
+4. `display/arabicScroll` moves it across the matrix: to the right if the message starts with Arabic, otherwise to the left.
+
 ## Firmware updates
 
 1. The owner sends a `.bin` and then `update <sha256>`.
